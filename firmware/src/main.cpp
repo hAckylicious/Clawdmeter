@@ -2,6 +2,8 @@
 #include <Wire.h>
 #include <lvgl.h>
 #include <esp_heap_caps.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
 
 #include "data.h"
 #include "ui.h"
@@ -138,6 +140,28 @@ static void send_screenshot() {
 #endif
 }
 
+// Read-only connectivity check: never sends credentials or requests tokens.
+static void check_network_connection() {
+    Serial.printf("netdiag: WiFi=%d, heap=%u, largest=%u\n", (int)WiFi.status(),
+                  ESP.getFreeHeap(),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    IPAddress ip;
+    const char* host = "console.anthropic.com";
+    if (!WiFi.hostByName(host, ip)) {
+        Serial.println("netdiag: DNS lookup failed");
+        return;
+    }
+    Serial.println("netdiag: DNS lookup OK");
+    WiFiClientSecure client;
+    client.setInsecure();  // Match the current HTTPS helper's TLS configuration.
+    bool ok = client.connect(host, 443);
+    char error[160] = {};
+    int code = ok ? 0 : client.lastError(error, sizeof(error));
+    Serial.printf("netdiag: TLS connected=%d, error=%d (%s), heap=%u\n",
+                  ok, code, error, ESP.getFreeHeap());
+    client.stop();
+}
+
 static void check_serial_cmd() {
     while (Serial.available()) {
         char c = Serial.read();
@@ -145,6 +169,7 @@ static void check_serial_cmd() {
             cmd_buf[cmd_pos] = '\0';
             if (strcmp(cmd_buf, "screenshot") == 0) send_screenshot();
             else if (strcmp(cmd_buf, "buzz") == 0)  sound_hal_play_reset();
+            else if (strcmp(cmd_buf, "netdiag") == 0) check_network_connection();
             cmd_pos = 0;
         } else if (cmd_pos < CMD_BUF_SIZE - 1) {
             cmd_buf[cmd_pos++] = c;

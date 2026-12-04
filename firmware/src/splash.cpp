@@ -73,7 +73,47 @@ static void resolve_group_lists(void) {
 
 static uint16_t *row_buf = NULL;   // scratch row, sized to canvas_w
 
+#ifndef BOARD_HAS_PSRAM
+// Render pixel runs directly into LVGL's existing draw strips. Keeping an
+// additional RGB565 canvas used 80 KB on the C6 and starved TLS handshakes.
+static const uint8_t *direct_cells = NULL;
+static const uint16_t *direct_palette = NULL;
+
+static void draw_pixel_frame(lv_event_t *e) {
+    if (!direct_cells) return;
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t bounds;
+    lv_obj_get_coords(lv_event_get_target_obj(e), &bounds);
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_opa = LV_OPA_COVER;
+    for (int gy = 0; gy < GRID; gy++) {
+        for (int gx = 0; gx < GRID;) {
+            uint8_t code = direct_cells[gy * GRID + gx];
+            int end = gx + 1;
+            while (end < GRID && direct_cells[gy * GRID + end] == code) end++;
+            uint16_t color = (direct_palette && code < SPLASH_PALETTE_SIZE)
+                ? direct_palette[code] : COL_EMPTY;
+            dsc.bg_color = lv_color_make(
+                ((color >> 11) & 0x1f) * 255 / 31,
+                ((color >> 5) & 0x3f) * 255 / 63,
+                (color & 0x1f) * 255 / 31);
+            lv_area_t area = {
+                bounds.x1 + gx * cell, bounds.y1 + gy * cell,
+                bounds.x1 + end * cell - 1, bounds.y1 + (gy + 1) * cell - 1
+            };
+            lv_draw_rect(layer, &dsc, &area);
+            gx = end;
+        }
+    }
+}
+#endif
+
 static void render_frame(const uint8_t *cells, const uint16_t *palette) {
+#ifndef BOARD_HAS_PSRAM
+    direct_cells = cells;
+    direct_palette = palette;
+#else
     if (!row_buf || !canvas_buf) return;
     for (int gy = 0; gy < GRID; gy++) {
         for (int gx = 0; gx < GRID; gx++) {
@@ -86,6 +126,7 @@ static void render_frame(const uint8_t *cells, const uint16_t *palette) {
             memcpy(&canvas_buf[(gy * cell + dy) * canvas_w], row_buf, canvas_w * 2);
         }
     }
+#endif
     if (canvas) lv_obj_invalidate(canvas);
 }
 
@@ -167,25 +208,23 @@ void splash_init(lv_obj_t *parent) {
 #ifdef BOARD_HAS_PSRAM
     const uint32_t canvas_caps = MALLOC_CAP_SPIRAM;
 #else
-    // Without PSRAM the full 480×480 RGB565 canvas (460 KB) won't fit. Cap
-    // the canvas so the buffer stays under ~80 KB, leaving the rest of
-    // internal SRAM free for LVGL, WiFi, and the audio/PMU stacks. The
-    // canvas is centered, so the cost is extra black border around the
-    // pixel art — not cropping.
-    const uint32_t canvas_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-    const int MAX_CELL_NO_PSRAM = 10;  // 10*20=200; 200*200*2=78 KB
+    // Preserve the existing 200-pixel art size, but draw without a canvas
+    // buffer so the internal SRAM remains available for WiFi and TLS.
+    const int MAX_CELL_NO_PSRAM = 10;
     if (cell > MAX_CELL_NO_PSRAM) cell = MAX_CELL_NO_PSRAM;
 #endif
 
     canvas_w = GRID * cell;
     canvas_h = GRID * cell;
 
+#ifdef BOARD_HAS_PSRAM
     canvas_buf = (uint16_t*)heap_caps_malloc(canvas_w * canvas_h * 2, canvas_caps);
     row_buf    = (uint16_t*)heap_caps_malloc(canvas_w * 2,             canvas_caps);
     if (!canvas_buf || !row_buf) {
         Serial.println("splash: failed to alloc canvas buffer");
         return;
     }
+#endif
 
     splash_container = lv_obj_create(parent);
     lv_obj_set_size(splash_container, c.width, c.height);
@@ -196,8 +235,16 @@ void splash_init(lv_obj_t *parent) {
     lv_obj_set_style_pad_all(splash_container, 0, 0);
     lv_obj_clear_flag(splash_container, LV_OBJ_FLAG_SCROLLABLE);
 
+#ifdef BOARD_HAS_PSRAM
     canvas = lv_canvas_create(splash_container);
     lv_canvas_set_buffer(canvas, canvas_buf, canvas_w, canvas_h, LV_COLOR_FORMAT_RGB565);
+#else
+    canvas = lv_obj_create(splash_container);
+    lv_obj_remove_style_all(canvas);
+    lv_obj_set_size(canvas, canvas_w, canvas_h);
+    lv_obj_clear_flag(canvas, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(canvas, draw_pixel_frame, LV_EVENT_DRAW_MAIN, NULL);
+#endif
     lv_obj_center(canvas);
 
     // Placeholder label (visible only when no animations are loaded)

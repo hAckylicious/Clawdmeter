@@ -1,12 +1,15 @@
 #include "https.h"
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <esp_heap_caps.h>
 
 HttpsResult https_post_json(const char* url,
                             const std::vector<std::pair<String,String>>& headers,
                             const String& json_body,
                             const std::vector<String>& capture_headers) {
     HttpsResult r;
+    Serial.printf("HTTPS: heap=%u, largest=%u\n", ESP.getFreeHeap(),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     WiFiClientSecure client;
     client.setInsecure();               // v1: skip cert verify (LAN egress; user's own account).
                                         // Hardening follow-up: bundle the Anthropic root CA.
@@ -20,6 +23,12 @@ HttpsResult https_post_json(const char* url,
         http.collectHeaders(keys, n);
     }
     r.status = http.POST((uint8_t*)json_body.c_str(), json_body.length());
+    if (r.status < 0) {
+        char tls_error[160] = {};
+        int tls_code = client.lastError(tls_error, sizeof(tls_error));
+        Serial.printf("HTTPS: transport=%d (%s), TLS=%d (%s)\n", r.status,
+                      HTTPClient::errorToString(r.status).c_str(), tls_code, tls_error);
+    }
     if (r.status > 0) r.body = http.getString();
     for (auto& name : capture_headers) r.header_values.push_back(http.header(name.c_str()));
     http.end();
