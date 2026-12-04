@@ -56,6 +56,10 @@ static void handle_usage() {
 }
 
 void net_init() {
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+        Serial.printf("WiFi: disconnected, reason=%u\n",
+                      (unsigned)info.wifi_sta_disconnected.reason);
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     String ssid, pass;
     if (!wifi_creds_load(ssid, pass)) {
         state = NET_PROVISIONING;
