@@ -28,5 +28,8 @@ void display_hal_draw_bitmap(int32_t x, int32_t y, int32_t w, int32_t h,
 // brightness back up. No-op on boards without rotation.
 void display_hal_tick(void);
 
+// Optional manual rotation, persisted by supported boards. False = unsupported.
+bool display_hal_rotate_ccw(void);
+
 // LVGL flush regions must be even-aligned on the CO5300; harmless on others.
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2);

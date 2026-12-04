@@ -13,7 +13,9 @@ Four ports today (two SoC families, two panel sizes):
 - `boards/waveshare_amoled_216_c6/` — Waveshare ESP32-C6-Touch-AMOLED-2.16 (SH8601, 480×480, CST9217 touch). Build env: `waveshare_amoled_216_c6`. ESP32-C6 SoC: single-core RISC-V, **no PSRAM**.
 - `boards/waveshare_amoled_18_c6/` — Waveshare ESP32-C6-Touch-AMOLED-1.8 (368×448 portrait, SH8601, FT3168 touch, TCA9554 expander). Build env: `waveshare_amoled_18_c6`. Same panel as the S3 1.8 but on the C6 SoC. All subsystems (display, touch, BOOT + PWR buttons, battery, WiFi) verified on hardware.
 
-**C6 ports have no PSRAM** — shared code gates on `BOARD_HAS_PSRAM` (absent on C6) to use `MALLOC_CAP_INTERNAL` for LVGL/splash buffers, and the `screenshot` serial command is disabled (`LV_USE_SNAPSHOT=0`), so UI changes on a C6 board must be eyeballed on hardware, not auto-captured.
+**C6 ports have no PSRAM** — shared code gates on `BOARD_HAS_PSRAM` (absent on C6). The splash draws pixel runs directly without an 80-KB framebuffer to leave enough RAM for TLS. The `screenshot` serial command is disabled (`LV_USE_SNAPSHOT=0`), so UI changes on a C6 board must be eyeballed on hardware, not auto-captured.
+
+**C6 2.16 manual rotation:** BOOT held + PWR tap rotates 90° CCW, with persisted orientation and inverse touch mapping. The driver uses only a 1,920-byte two-row rotation buffer. `BOARD_HAS_ROTATION` still means automatic IMU rotation (off on C6). Shared `ButtonGestures` suppresses standalone PWR actions and cancels WiFi reset for the entire chord; WiFi reset now happens only after releasing a BOOT-only hold of at least three seconds, with a 250-ms guard for polled PMU IRQs. C6 power HAL exposes held/press-down events. Native safety/mapping tests: `firmware/tests/rotation_gestures.cpp`; see the adjacent README. Serial `rotate` cycles orientation, `netdiag` tests DNS/TLS without tokens.
 
 The shared code calls a small HAL (`firmware/src/hal/`) that each board implements: display, touch, input, power, IMU. Optional features are guarded by `BoardCaps` (runtime) and `BOARD_HAS_*` (compile-time) rather than `#ifdef BOARD_*`.
 

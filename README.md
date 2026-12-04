@@ -92,6 +92,25 @@ From here on the board is fully self-sufficient: it refreshes its own token and 
 
 ## Physical buttons
 
+### Manual orientation on the ESP32-C6 AMOLED-2.16
+
+Hold **BOOT**, tap and release the middle **PWR** button, then release BOOT.
+Each PWR tap rotates the display **90° counterclockwise**. Touch coordinates
+rotate with it, and the orientation is saved across restarts. You can keep BOOT
+held and tap PWR repeatedly to cycle through all four orientations.
+
+**WiFi-reset safety:** once PWR is detected during a BOOT hold, WiFi reset is
+cancelled for that entire hold, including if BOOT stays pressed for more than
+three seconds or is released before PWR. A reset requires a separate **BOOT-only
+hold of at least three seconds, followed by release**. PWR taps used for rotation
+do not also change the animation or brightness. Avoid holding PWR itself for
+several seconds: the PMU's hardware power-off gesture remains active.
+
+Rotation uses a 1,920-byte tile buffer, leaving room for the on-device TLS login
+and usage polling. Serial diagnostics: `rotate` cycles orientation; `netdiag`
+checks DNS/TLS without sending account credentials. Native button-safety and
+rotation tests are documented in [`firmware/tests/README.md`](firmware/tests/README.md).
+
 | Button           | GPIO / source | Function                                                          |
 | ---------------- | -------------- | ------------------------------------------------------------------ |
 | **BOOT**         | GPIO 0 (GPIO 9 on the C6 1.8 board) | Hold ~3s + release: wipe saved WiFi credentials and re-open the `Clawdmeter-Setup` portal |

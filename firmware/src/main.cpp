@@ -14,6 +14,7 @@
 #include "idle.h"
 #include "idle_cfg.h"
 #include "brightness.h"
+#include "button_gestures.h"
 
 #include "hal/board_caps.h"
 #include "hal/display_hal.h"
@@ -170,6 +171,7 @@ static void check_serial_cmd() {
             if (strcmp(cmd_buf, "screenshot") == 0) send_screenshot();
             else if (strcmp(cmd_buf, "buzz") == 0)  sound_hal_play_reset();
             else if (strcmp(cmd_buf, "netdiag") == 0) check_network_connection();
+            else if (strcmp(cmd_buf, "rotate") == 0) display_hal_rotate_ccw();
             cmd_pos = 0;
         } else if (cmd_pos < CMD_BUF_SIZE - 1) {
             cmd_buf[cmd_pos++] = c;
@@ -265,31 +267,33 @@ void loop() {
     if (!idle_is_asleep()) display_hal_tick();
 
     // ---- Physical buttons ----
-    //   PRIMARY   → wake only; held ~3s → wipe WiFi creds and re-provision
+    //   PRIMARY   → wake; hold alone ~3s + release → wipe WiFi credentials
+    //   PRIMARY + PWR short → rotate CCW (supported boards), suppress reset
     //   SECONDARY → (unused; was HID mode-toggle, dropped with BLE)
     //   PWR       → on splash: cycle animations; on usage: cycle brightness
     // First press from sleep is consumed as a wake-only event by
     // idle_consume_wake_press(); activity bookkeeping happens inside it so
     // no separate idle_note_activity() call is needed here.
     {
-        static bool primary_was = false;
-        bool primary_now = input_hal_is_held(INPUT_BTN_PRIMARY);
-        if (primary_now != primary_was) {
-            if (primary_now) idle_consume_wake_press();
-            primary_was = primary_now;
+        static ButtonGestures gestures;
+        bool power_short = power_hal_pwr_pressed();
+        auto actions = gestures.update(millis(), input_hal_is_held(INPUT_BTN_PRIMARY),
+                                       power_hal_pwr_is_held(), power_hal_pwr_down(),
+                                       power_short);
+        if (actions.wake) idle_consume_wake_press();
+        if (actions.rotate) {
+            idle_consume_wake_press();
+            display_hal_rotate_ccw();
         }
-
-        // BOOT held ~3s → wipe WiFi creds and reboot into the captive portal.
-        static uint32_t primary_down_ms = 0;
-        if (primary_now && primary_down_ms == 0) primary_down_ms = millis();
-        if (!primary_now) primary_down_ms = 0;
-        if (primary_down_ms && millis() - primary_down_ms > 3000) {
-            Serial.println("BOOT long-press: clearing WiFi creds, re-provisioning");
+        // Reset only AFTER a standalone BOOT hold is released. Any chord
+        // cancels this for the entire hold, regardless of release order.
+        if (actions.reset_wifi) {
+            Serial.println("BOOT long-press released: clearing WiFi creds, re-provisioning");
             wifi_creds_clear();
             ESP.restart();
         }
 
-        if (power_hal_pwr_pressed()) {
+        if (actions.power_short) {
             if (!idle_consume_wake_press()) {
                 // On splash: cycle animations. On the usage view: cycle
                 // screen brightness (single non-splash view, no more screens).

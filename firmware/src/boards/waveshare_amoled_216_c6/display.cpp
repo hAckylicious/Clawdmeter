@@ -2,19 +2,35 @@
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
+#include <Preferences.h>
+#include <lvgl.h>
+#include "rotation.h"
+#include "../../square_rotation.h"
 
 // C6 AMOLED-2.16 uses a CO5300 AMOLED panel (per the Waveshare
 // ESP32-C6-Touch-AMOLED-2.16 spec) — the same controller as the S3
 // AMOLED-2.16 sibling, so we drive it with Arduino_CO5300 and reuse that
 // class's vendor-correct init rather than the SH8601 class + a hand-patched
 // sequence. LCD reset is not wired to any MCU GPIO; the panel boots from its
-// internal power-on reset (rst = GFX_NOT_DEFINED). Rotation is disabled (no
-// PSRAM headroom for a rotation strip).
+// internal power-on reset (rst = GFX_NOT_DEFINED). Manual rotation uses a
+// two-row tile so it doesn't consume the RAM needed for TLS.
 
 static Arduino_DataBus* bus = nullptr;
 static Arduino_CO5300*  gfx = nullptr;
 
+// Two rows only: 1,920 bytes, not another framebuffer or full LVGL strip.
+static uint16_t rotation_buf[LCD_WIDTH * 2];
+static uint8_t rotation = 0;
+
+uint8_t board_display_rotation(void) { return rotation; }
+
 void display_hal_init(void) {
+    Preferences prefs;
+    if (prefs.begin("clawdmeter", true)) {
+        rotation = prefs.getUChar("rotation", 0) & 3;
+        prefs.end();
+    }
+    Serial.printf("Display rotation loaded: %u degrees CCW\n", ((4 - rotation) & 3) * 90);
     bus = new Arduino_ESP32QSPI(
         LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
     // CO5300 constructor: (bus, rst, rotation, w, h, col_off1..2, row_off1..2).
@@ -63,7 +79,33 @@ void display_hal_fill_screen(uint16_t color) {
 
 void display_hal_draw_bitmap(int32_t x, int32_t y, int32_t w, int32_t h,
                              const uint16_t* pixels) {
-    if (gfx) gfx->draw16bitRGBBitmap(x, y, (uint16_t*)pixels, w, h);
+    if (!gfx) return;
+    if (rotation == 0) {
+        gfx->draw16bitRGBBitmap(x, y, (uint16_t*)pixels, w, h);
+        return;
+    }
+    // LVGL flush areas are even aligned. Rotating two source rows at a time
+    // keeps destination rectangles even aligned too, including at 90/270°.
+    for (int32_t row = 0; row < h; row += 2) {
+        int32_t rows = (h - row < 2) ? h - row : 2;
+        square_rotation::pixels(pixels + row * w, rotation_buf, w, rows, rotation);
+        auto dst = square_rotation::area(x, y + row, w, rows, LCD_WIDTH, rotation);
+        gfx->draw16bitRGBBitmap(dst.x, dst.y, rotation_buf, dst.w, dst.h);
+    }
+}
+
+bool display_hal_rotate_ccw(void) {
+    rotation = (rotation + 3) & 3;
+    Preferences prefs;
+    if (prefs.begin("clawdmeter", false)) {
+        if (prefs.putUChar("rotation", rotation) != 1) {
+            Serial.println("Display rotation: could not save preference");
+        }
+        prefs.end();
+    }
+    lv_obj_invalidate(lv_screen_active());
+    Serial.printf("Display rotation: %u degrees CCW\n", ((4 - rotation) & 3) * 90);
+    return true;
 }
 
 void display_hal_tick(void) {

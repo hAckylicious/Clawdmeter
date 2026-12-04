@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <TouchDrvCSTXXX.hpp>
+#include "rotation.h"
+#include "../../square_rotation.h"
 
 static TouchDrvCST92xx touch;
 
@@ -50,7 +52,9 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
             touch_pressed = false;
         }
     }
-    *x = touch_x;
-    *y = touch_y;
+    auto logical = square_rotation::touch(touch_x, touch_y, LCD_WIDTH,
+                                          board_display_rotation());
+    *x = logical.x;
+    *y = logical.y;
     *pressed = touch_pressed;
 }
