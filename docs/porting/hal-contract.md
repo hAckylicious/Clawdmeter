@@ -57,6 +57,8 @@ PMU or an IO expander, not a GPIO.
 | `power_hal_battery_pct` | 0..100, or `-1` when battery info isn't available. |
 | `power_hal_is_charging` | Bool, false on no-battery boards. |
 | `power_hal_pwr_pressed` | **Edge-triggered**: returns true once per short-press, then clears. Shared code calls this every loop and expects one true per press. |
+| `power_hal_can_shutdown` | Optional opt-in to the 3s PWR-only software gesture. Weak default is `false`. Requires a reliable held level and a real PMU shutdown implementation. Currently enabled only on C6 2.16. |
+| `power_hal_shutdown` | Request actual power-rail shutdown. Success removes CPU power and never returns; if it returns, shared code reports failure and resumes normal operation. Must not erase credentials or silently substitute display-off/deep sleep. Weak default does nothing. |
 
 Boards with no PMU and no PWR button can return zero/false from all five
 — set `BOARD_HAS_BATTERY=0` and the UI hides the battery indicator.

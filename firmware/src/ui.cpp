@@ -148,6 +148,8 @@ static const uint32_t DATA_FRESH_MS = 90000;  // usage counts as "live" within t
 // ---- Shared ----
 static lv_image_dsc_t logo_dsc;
 static screen_t current_screen = SCREEN_USAGE;
+static lv_obj_t* shutdown_overlay = nullptr;
+static lv_obj_t* shutdown_label = nullptr;
 static bool     s_connected = false;       // cached NET_ONLINE_OK state
 static uint32_t connected_at_ms = 0;       // when we last entered CONNECTED ("Connected" dwell)
 
@@ -645,6 +647,7 @@ static void apply_battery_visibility(void) {
 
 static void global_click_cb(lv_event_t* e) {
     (void)e;
+    if (shutdown_overlay) return;
     if (current_screen == SCREEN_SPLASH) ui_show_screen(prev_non_splash_screen);
     else                                  ui_show_screen(SCREEN_SPLASH);
 }
@@ -676,6 +679,33 @@ void ui_toggle_splash(void) {
 
 screen_t ui_get_current_screen(void) {
     return current_screen;
+}
+
+void ui_show_shutdown(bool failed) {
+    if (!shutdown_overlay) {
+        shutdown_overlay = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(shutdown_overlay);
+        lv_obj_set_size(shutdown_overlay, L.scr_w, L.scr_h);
+        lv_obj_set_style_bg_color(shutdown_overlay, COL_BG, 0);
+        lv_obj_set_style_bg_opa(shutdown_overlay, LV_OPA_COVER, 0);
+        lv_obj_add_flag(shutdown_overlay, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(shutdown_overlay, LV_OBJ_FLAG_SCROLLABLE);
+        shutdown_label = lv_label_create(shutdown_overlay);
+        lv_obj_set_style_text_font(shutdown_label, &font_styrene_28, 0);
+        lv_obj_set_style_text_color(shutdown_label, COL_TEXT, 0);
+    }
+    lv_label_set_text(shutdown_label, failed ? "Shutdown failed" : "Shutdown...");
+    lv_obj_center(shutdown_label);
+    // Explicitly flush even when the previous view was idle/asleep. This
+    // uses the existing partial buffers and remains safe on PSRAM-free C6.
+    lv_refr_now(nullptr);
+}
+
+void ui_hide_shutdown(void) {
+    if (!shutdown_overlay) return;
+    lv_obj_delete(shutdown_overlay);
+    shutdown_overlay = nullptr;
+    shutdown_label = nullptr;
 }
 
 void ui_update_net_status(NetState state, IPAddress ip) {

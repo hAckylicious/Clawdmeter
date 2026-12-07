@@ -45,9 +45,8 @@ void power_hal_init(void) {
                 | XPOWERS_AXP2101_PKEY_LONG_IRQ
                 | XPOWERS_AXP2101_PKEY_POSITIVE_IRQ);
 
-    // Default press-off is 6s, only 2s after the pair gesture arms at ~3s and
-    // disarms at ~6s. Bump to 8s so a slightly-too-long hold doesn't shut the
-    // device down mid-gesture.
+    // Keep the PMU's independent 8s hardware fallback. The shared gesture
+    // policy handles the normal 3s PWR-only shutdown and excludes chords.
     pmu.setPowerKeyPressOffTime(XPOWERS_POWEROFF_8S);
 
     cached_charging = pmu.isCharging();
@@ -94,6 +93,15 @@ bool power_hal_pwr_pressed(void) {
 }
 
 bool power_hal_pwr_is_held(void) { return pwr_held; }
+
+bool power_hal_can_shutdown(void) { return true; }
+
+void power_hal_shutdown(void) {
+    // Request actual power-rail shutdown. Do not erase preferences, change
+    // wake sources, or pretend success by blanking the screen/deep-sleeping.
+    pmu.shutdown();
+    delay(250);  // If CPU power remains on, return so main can report failure.
+}
 
 bool power_hal_pwr_down(void) {
     bool down = pwr_down_flag;

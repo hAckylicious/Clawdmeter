@@ -16,3 +16,5 @@ void ui_toggle_splash(void);
 screen_t ui_get_current_screen(void);
 void ui_update_net_status(NetState state, IPAddress ip);
 void ui_update_battery(int percent, bool charging);
+void ui_show_shutdown(bool failed = false);
+void ui_hide_shutdown(void);

@@ -9,15 +9,20 @@ struct Buttons {
     ButtonGestures state;
     uint32_t now = 0;
     int rotations = 0, resets = 0, normal = 0;
+    int shutdowns = 0, expected_shutdowns = 0;
+    bool can_shutdown = true;
+    ~Buttons() { assert(shutdowns == expected_shutdowns); }
     void tick(bool boot, bool held = false, bool down = false, bool short_press = false,
               uint32_t elapsed = 10) {
         now += elapsed;
-        auto a = state.update(now, boot, held, down, short_press);
+        auto a = state.update(now, boot, held, down, short_press, can_shutdown);
         rotations += a.rotate;
         resets += a.reset_wifi;
         normal += a.power_short;
+        shutdowns += a.shutdown;
         assert(!(a.rotate && a.power_short));
         assert(!(a.rotate && a.reset_wifi));
+        assert(!(a.shutdown && (a.rotate || a.reset_wifi || a.power_short)));
     }
     void hold(bool boot, uint32_t duration, bool power = false) {
         for (uint32_t ms = 0; ms < duration; ms += 10) tick(boot, power);
@@ -128,6 +133,103 @@ static void gestures() {
     }
 }
 
+static void shutdown_gestures() {
+    { // Exact 3s boundary, once per hold, and no late short-press side effect.
+        Buttons b;
+        b.expected_shutdowns = 1;
+        b.tick(false, true, true);
+        b.tick(false, true, false, false, 2999);
+        assert(b.shutdowns == 0);
+        b.tick(false, true, false, false, 1);
+        assert(b.shutdowns == 1);
+        b.hold(false, 4000, true);
+        b.tick(false, false, false, true);
+        b.hold(false, 100);
+        b.tick(false, false, false, true);
+        assert(b.normal == 0 && b.rotations == 0 && b.resets == 0);
+        b.hold(false, 1000);
+        b.tick(false, true, true);
+        b.tick(false, false, false, true);
+        assert(b.normal == 1);
+    }
+    { // Early release never shuts down, including an entire tap between polls.
+        Buttons b;
+        b.tick(false, true, true);
+        b.tick(false, false, false, false, 3000);
+        b.hold(false, 1000);
+        b.tick(false, false, true, true);
+        b.hold(false, 4000);
+        assert(b.normal == 1);
+    }
+    { // A new press must start a fresh timer, not reuse the previous hold.
+        Buttons b;
+        b.tick(false, true, true);
+        b.tick(false, false, false, false, 2999);
+        b.hold(false, 500);
+        b.tick(false, true, true);
+        b.tick(false, true, false, false, 2999);
+        assert(b.shutdowns == 0);
+        b.expected_shutdowns = 1;
+        b.tick(false, true, false, false, 1);
+    }
+    { // BOOT joining just before the threshold cancels the ENTIRE PWR hold.
+        Buttons b;
+        b.tick(false, true, true);
+        b.tick(true, true, false, false, 2990);
+        b.hold(true, 100, true);
+        b.hold(false, 4000, true);
+        b.tick(false, false, false, true);
+        b.hold(false, 1000);
+        assert(b.rotations == 1 && b.normal == 0 && b.resets == 0);
+    }
+    { // Even a raw BOOT bounce within debounce cancels shutdown safely.
+        Buttons b;
+        b.tick(false, true, true);
+        b.tick(true, true);
+        b.tick(false, true);
+        b.hold(false, 4000, true);
+        b.hold(false, 1000);
+        assert(b.normal == 0 && b.resets == 0);
+    }
+    { // After a chord and its release guard, a normal long PWR works again.
+        Buttons b;
+        b.tick(true, true, true);
+        b.hold(false, 4000, true);
+        b.tick(false, false, false, true);
+        b.hold(false, 1000);
+        b.expected_shutdowns = 1;
+        b.tick(false, true, true);
+        b.hold(false, 3010, true);
+        assert(b.rotations == 1 && b.normal == 0 && b.resets == 0);
+    }
+    { // Boards without a shutdown implementation keep existing behavior.
+        Buttons b;
+        b.can_shutdown = false;
+        b.tick(false, true, true);
+        b.hold(false, 6000, true);
+        b.tick(false, false, false, true);
+        assert(b.normal == 1);
+    }
+    { // Timer is unsigned and safe across millis() wraparound.
+        Buttons b;
+        b.expected_shutdowns = 1;
+        b.now = UINT32_MAX - 1000;
+        b.tick(false, true, true);
+        b.tick(false, true, false, false, 3000);
+        assert(b.shutdowns == 1);
+    }
+    { // A held key after a failed shutdown cannot repeatedly request off.
+        Buttons b;
+        b.expected_shutdowns = 1;
+        b.tick(false, true, true);
+        b.hold(false, 10000, true);
+        b.hold(false, 1000);
+        b.expected_shutdowns = 2;
+        b.tick(false, true, true);
+        b.hold(false, 3010, true);
+    }
+}
+
 static void rotation() {
     const int size = 480;
     // Every pixel and every quadrant: touch is exactly the display inverse.
@@ -168,6 +270,7 @@ static void rotation() {
 
 int main() {
     gestures();
+    shutdown_gestures();
     rotation();
-    puts("PASS: button safety, release order, debounce, wraparound, all rotation/touch mappings");
+    puts("PASS: button/shutdown safety, release order, debounce, wraparound, all rotation/touch mappings");
 }

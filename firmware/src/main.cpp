@@ -252,6 +252,23 @@ void setup() {
 
 static NetState last_net = (NetState)-1;
 
+static void shutdown_device(void) {
+    Serial.println("PWR held 3s: requesting PMU shutdown");
+    idle_consume_wake_press();
+    display_hal_set_brightness(brightness_get());
+    ui_show_shutdown();
+    delay(700);  // Let the user see the fully rendered message before power-off.
+    power_hal_shutdown();
+
+    // Success never returns. Do not silently substitute display-off or keep
+    // the firmware frozen if the PMU/I2C request failed (or USB prevents off).
+    Serial.println("PMU shutdown failed: CPU still running");
+    ui_show_shutdown(true);
+    delay(1500);
+    ui_hide_shutdown();
+    idle_note_activity();
+}
+
 void loop() {
     idle_tick();
     lv_timer_handler();
@@ -271,6 +288,7 @@ void loop() {
     //   PRIMARY + PWR short → rotate CCW (supported boards), suppress reset
     //   SECONDARY → (unused; was HID mode-toggle, dropped with BLE)
     //   PWR       → on splash: cycle animations; on usage: cycle brightness
+    //   PWR alone held 3s → "Shutdown..." + PMU power-off on supported boards
     // First press from sleep is consumed as a wake-only event by
     // idle_consume_wake_press(); activity bookkeeping happens inside it so
     // no separate idle_note_activity() call is needed here.
@@ -279,7 +297,11 @@ void loop() {
         bool power_short = power_hal_pwr_pressed();
         auto actions = gestures.update(millis(), input_hal_is_held(INPUT_BTN_PRIMARY),
                                        power_hal_pwr_is_held(), power_hal_pwr_down(),
-                                       power_short);
+                                       power_short, power_hal_can_shutdown());
+        if (actions.shutdown) {
+            shutdown_device();
+            return;  // A failed request must not also trigger a short press/poll.
+        }
         if (actions.wake) idle_consume_wake_press();
         if (actions.rotate) {
             idle_consume_wake_press();

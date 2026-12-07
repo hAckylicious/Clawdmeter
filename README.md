@@ -92,6 +92,25 @@ From here on the board is fully self-sufficient: it refreshes its own token and 
 
 ## Physical buttons
 
+### Power-off on the ESP32-C6 AMOLED-2.16
+
+Hold **PWR alone for 3 seconds**: the screen shows **`Shutdown...`** for
+about 0.7 seconds, then requests a real AXP2101 PMU shutdown. No WiFi/login
+preferences are erased. This is not display blanking or MCU deep sleep.
+If CPU power remains on, the firmware briefly shows **`Shutdown failed`**
+and resumes normal operation instead of pretending to be off.
+
+This software gesture is enabled only on the C6 2.16 port. Any BOOT/PWR
+chord cancels it for that entire PWR hold, even if BOOT is released first;
+rotation and WiFi-reset safety stay unchanged. The PMU's independent
+8-second hardware hold remains a fallback (including during chords).
+Timing is polled: a synchronous network request can delay recognition.
+
+**Hardware checked on ESP32-C6 AMOLED-2.16 with USB connected:** the message
+appears, Windows reports USB disconnection, and PWR powers the board back on
+with the animation and usage display working. Overnight off-state behavior
+and current draw have not been measured.
+
 ### Manual orientation on the ESP32-C6 AMOLED-2.16
 
 Hold **BOOT**, tap and release the middle **PWR** button, then release BOOT.
@@ -113,8 +132,8 @@ rotation tests are documented in [`firmware/tests/README.md`](firmware/tests/REA
 
 | Button           | GPIO / source | Function                                                          |
 | ---------------- | -------------- | ------------------------------------------------------------------ |
-| **BOOT**         | GPIO 0 (GPIO 9 on the C6 1.8 board) | Hold ~3s + release: wipe saved WiFi credentials and re-open the `Clawdmeter-Setup` portal |
-| **Middle** (PWR) | AXP2101 PKEY (or an IO-expander pin, board-dependent) | On splash: cycle animations. On the usage screen: cycle brightness |
+| **BOOT**         | GPIO 0 on S3 / GPIO 9 on C6 | Hold ~3s + release: wipe saved WiFi credentials and re-open the `Clawdmeter-Setup` portal |
+| **Middle** (PWR) | AXP2101 PKEY (or an IO-expander pin, board-dependent) | Short: on splash, cycle animations; on usage, cycle brightness. C6 2.16 only: hold alone ~3s for PMU shutdown |
 
 The 2.16 board also has a right-side button (GPIO 18) that is currently unused — it drove a BLE HID shortcut in an earlier, Bluetooth-based version of this firmware, since removed.
 

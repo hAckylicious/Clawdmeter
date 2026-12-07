@@ -17,4 +17,11 @@ an entire PWR tap between polls, a chord during BOOT debounce, subsequent normal
 button use, `millis()` wraparound, all four display/touch mappings for every
 pixel, and two-row rotated flushes at display edges.
 
+Shutdown coverage includes the exact 3s PWR-only threshold, one-shot dispatch,
+early release, fresh timing after a new press, suppression of late short IRQs,
+BOOT joining just before the deadline or during debounce, full-hold chord
+cancellation, recovery after a chord/failed request, unsupported boards, and
+timer wraparound. These policy tests do not prove that USB-powered hardware
+stays off or that PWR wakes it again; those require an approved device test.
+
 These tests never access hardware or erase credentials.
