@@ -2,8 +2,8 @@
 #include <stdint.h>
 #include <lvgl.h>
 
-// Initialize splash module. Creates the canvas widget inside `parent` and
-// allocates the 480x480 pixel buffer (PSRAM).
+// Initialize splash inside `parent`. PSRAM ports use a canvas; C6 draws runs
+// directly into existing LVGL strips, leaving internal RAM available for TLS.
 void splash_init(lv_obj_t *parent);
 
 // Advance animation frame if hold time elapsed. Call from main loop.
@@ -26,6 +26,19 @@ bool splash_is_active(void);
 
 // Root container (so ui.cpp can attach a click event).
 lv_obj_t* splash_get_root(void);
+
+// Catalog access without including/duplicating generated frame data elsewhere.
+uint8_t splash_animation_count(void);
+uint8_t splash_current_animation(void);
+const char* splash_animation_name(uint8_t index);
+void splash_preferences_changed(void);
+
+// Independent live settings preview, drawn into existing LVGL strips (no
+// canvas framebuffer). Deleting its parent automatically releases its state.
+lv_obj_t* splash_preview_create(lv_obj_t* parent, uint8_t index, int px);
+void splash_preview_select(uint8_t index);
+void splash_preview_tick(void);
+void splash_preview_destroy(void);
 
 // Mini animated creature for embedding elsewhere (e.g. the idle screen).
 // Renders the named claudepix animation (e.g. "expression sleep") at ~px×px

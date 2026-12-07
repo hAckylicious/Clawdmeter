@@ -2,10 +2,15 @@
 #include "splash_animations.h"
 #include "theme.h"
 #include "usage_rate.h"
+#include "settings.h"
+#include "animation_policy.h"
 #include "hal/board_caps.h"
 #include <Arduino.h>
 #include <string.h>
 #include <esp_heap_caps.h>
+
+static_assert(SPLASH_ANIM_COUNT == settings_state::ANIMATION_COUNT,
+              "Animation catalog changed: review the persisted index/mask format");
 
 // 20×20 grid. CELL sized so the canvas fits the smaller display dimension —
 // the canvas is square and centered, so on portrait or letterboxed panels
@@ -73,14 +78,9 @@ static void resolve_group_lists(void) {
 
 static uint16_t *row_buf = NULL;   // scratch row, sized to canvas_w
 
-#ifndef BOARD_HAS_PSRAM
-// Render pixel runs directly into LVGL's existing draw strips. Keeping an
-// additional RGB565 canvas used 80 KB on the C6 and starved TLS handshakes.
-static const uint8_t *direct_cells = NULL;
-static const uint16_t *direct_palette = NULL;
-
-static void draw_pixel_frame(lv_event_t *e) {
-    if (!direct_cells) return;
+static void draw_cells(lv_event_t* e, const uint8_t* cells,
+                       const uint16_t* palette, int cell_size) {
+    if (!cells) return;
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t bounds;
     lv_obj_get_coords(lv_event_get_target_obj(e), &bounds);
@@ -89,25 +89,92 @@ static void draw_pixel_frame(lv_event_t *e) {
     dsc.bg_opa = LV_OPA_COVER;
     for (int gy = 0; gy < GRID; gy++) {
         for (int gx = 0; gx < GRID;) {
-            uint8_t code = direct_cells[gy * GRID + gx];
+            uint8_t code = cells[gy * GRID + gx];
             int end = gx + 1;
-            while (end < GRID && direct_cells[gy * GRID + end] == code) end++;
-            uint16_t color = (direct_palette && code < SPLASH_PALETTE_SIZE)
-                ? direct_palette[code] : COL_EMPTY;
+            while (end < GRID && cells[gy * GRID + end] == code) end++;
+            uint16_t color = (palette && code < SPLASH_PALETTE_SIZE)
+                ? palette[code] : COL_EMPTY;
             dsc.bg_color = lv_color_make(
                 ((color >> 11) & 0x1f) * 255 / 31,
                 ((color >> 5) & 0x3f) * 255 / 63,
                 (color & 0x1f) * 255 / 31);
             lv_area_t area = {
-                bounds.x1 + gx * cell, bounds.y1 + gy * cell,
-                bounds.x1 + end * cell - 1, bounds.y1 + (gy + 1) * cell - 1
+                bounds.x1 + gx * cell_size, bounds.y1 + gy * cell_size,
+                bounds.x1 + end * cell_size - 1, bounds.y1 + (gy + 1) * cell_size - 1
             };
             lv_draw_rect(layer, &dsc, &area);
             gx = end;
         }
     }
 }
+
+#ifndef BOARD_HAS_PSRAM
+// Render pixel runs directly into LVGL's existing draw strips. Keeping an
+// additional RGB565 canvas used 80 KB on the C6 and starved TLS handshakes.
+static const uint8_t *direct_cells = NULL;
+static const uint16_t *direct_palette = NULL;
+static void draw_pixel_frame(lv_event_t* e) {
+    draw_cells(e, direct_cells, direct_palette, cell);
+}
 #endif
+
+struct Preview {
+    lv_obj_t* object = nullptr;
+    uint8_t animation = 0;
+    uint16_t frame = 0;
+    uint32_t started = 0;
+    int cell = 1;
+};
+static Preview preview;
+
+static void preview_event(lv_event_t* e) {
+    if (lv_event_get_code(e) == LV_EVENT_DELETE) { preview.object = nullptr; return; }
+    const auto& a = splash_anims[preview.animation];
+    if (a.frame_count) draw_cells(e, a.frames[preview.frame], a.palette, preview.cell);
+}
+
+uint8_t splash_animation_count(void) { return SPLASH_ANIM_COUNT; }
+uint8_t splash_current_animation(void) { return cur_anim; }
+const char* splash_animation_name(uint8_t index) {
+    return index < SPLASH_ANIM_COUNT ? splash_anims[index].name : "Unknown";
+}
+
+void splash_preview_destroy(void) {
+    if (preview.object) lv_obj_delete(preview.object);
+    preview.object = nullptr;
+}
+
+lv_obj_t* splash_preview_create(lv_obj_t* parent, uint8_t index, int px) {
+    splash_preview_destroy();
+    preview.cell = px / GRID;
+    if (preview.cell < 1) preview.cell = 1;
+    preview.object = lv_obj_create(parent);
+    lv_obj_remove_style_all(preview.object);
+    lv_obj_set_size(preview.object, preview.cell * GRID, preview.cell * GRID);
+    lv_obj_remove_flag(preview.object, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(preview.object, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(preview.object, preview_event, LV_EVENT_DRAW_MAIN, nullptr);
+    lv_obj_add_event_cb(preview.object, preview_event, LV_EVENT_DELETE, nullptr);
+    splash_preview_select(index);
+    return preview.object;
+}
+
+void splash_preview_select(uint8_t index) {
+    if (index >= SPLASH_ANIM_COUNT) return;
+    preview.animation = index;
+    preview.frame = 0;
+    preview.started = millis();
+    if (preview.object) lv_obj_invalidate(preview.object);
+}
+
+void splash_preview_tick(void) {
+    if (!preview.object) return;
+    const auto& a = splash_anims[preview.animation];
+    if (!a.frame_count || millis() - preview.started < a.holds[preview.frame]) return;
+    preview.frame = (preview.frame + 1) % a.frame_count;
+    preview.started = millis();
+    lv_obj_invalidate(preview.object);
+}
 
 static void render_frame(const uint8_t *cells, const uint16_t *palette) {
 #ifndef BOARD_HAS_PSRAM
@@ -276,7 +343,8 @@ void splash_tick(void) {
     if (!active || SPLASH_ANIM_COUNT == 0) return;
 
     // Auto-rotate to the next animation in the current group.
-    if (millis() - last_pick_ms >= SPLASH_ROTATE_INTERVAL_MS) {
+    if (settings_get().animation_mode != AnimationMode::Pinned &&
+        millis() - last_pick_ms >= SPLASH_ROTATE_INTERVAL_MS) {
         splash_pick_for_current_rate();
     }
 
@@ -293,7 +361,12 @@ void splash_tick(void) {
 
 void splash_next(void) {
     if (SPLASH_ANIM_COUNT == 0) return;
-    cur_anim = (cur_anim + 1) % SPLASH_ANIM_COUNT;
+    const auto& settings = settings_get();
+    const uint8_t next = settings.animation_mode == AnimationMode::Favorites
+        ? animation_policy::next_favorite(settings.favorites, cur_anim)
+        : (cur_anim + 1) % SPLASH_ANIM_COUNT;
+    if (settings.animation_mode == AnimationMode::Pinned && !settings_pin_animation(next)) return;
+    cur_anim = next;
     cur_frame = 0;
     frame_started_ms = millis();
     last_pick_ms = frame_started_ms;
@@ -304,6 +377,16 @@ void splash_next(void) {
 
 void splash_pick_for_current_rate(void) {
     if (SPLASH_ANIM_COUNT == 0) return;
+    const auto& settings = settings_get();
+    if (settings.animation_mode != AnimationMode::Automatic) {
+        cur_anim = settings.animation_mode == AnimationMode::Pinned ? settings.animation
+            : animation_policy::next_favorite(settings.favorites, cur_anim);
+        cur_frame = 0;
+        frame_started_ms = last_pick_ms = millis();
+        const auto& a = splash_anims[cur_anim];
+        if (a.frame_count) render_frame(a.frames[0], a.palette);
+        return;
+    }
     int g = usage_rate_group();
     if (g < 0 || g >= GROUP_COUNT) g = 0;
     if (group_size[g] == 0) return;
@@ -319,6 +402,14 @@ void splash_pick_for_current_rate(void) {
     last_pick_ms = frame_started_ms;
     const splash_anim_def_t *a = &splash_anims[cur_anim];
     render_frame(a->frames[0], a->palette);
+}
+
+void splash_preferences_changed(void) {
+    if (!active) return;
+    if (settings_get().animation_mode == AnimationMode::Favorites) {
+        cur_anim = SPLASH_ANIM_COUNT - 1;  // Start from first selected favorite.
+    }
+    splash_pick_for_current_rate();
 }
 
 bool splash_is_active(void) { return active; }

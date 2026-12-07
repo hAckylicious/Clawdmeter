@@ -19,7 +19,7 @@ The device boots into the splash. Tap the screen anywhere to switch to the Usage
 | ![Splash](screenshots/splash.png) | ![Usage](screenshots/usage.png) |
 |   Splash; touch-toggle anytime    | Session and weekly utilization  |
 
-While the splash is up, the middle (PWR) button cycles animations. **Hold the BOOT button for 3 seconds, then release, to wipe the saved WiFi credentials** — the device reboots into the WiFi setup captive portal so you can re-provision it (e.g. after moving it to a new network). The firmware also auto-rotates animations every 20 s within the current usage-rate group, so a long stretch on the splash isn't just one Clawd on loop.
+While the splash is up, the middle (PWR) button cycles animations. **Hold the BOOT button for 3 seconds, then release, to wipe the saved WiFi credentials** — the device reboots into the WiFi setup captive portal so you can re-provision it (e.g. after moving it to a new network). By default animations rotate every 20 s within the current usage-rate group; the Animations menu can pin one or restrict rotation to favorites.
 
 ## Device settings
 
@@ -29,7 +29,9 @@ the menu. **Done** or KEY closes it and returns to the previous view.
 
 | Setting | Behavior |
 | --- | --- |
-| **Brightness** | Cycles the same four saved levels as PWR on the usage view. PWR taps also adjust brightness while the menu is open. |
+| **Display** | Contains Brightness, Display sleep and Sleep on USB. Brightness cycles the same four saved levels as PWR on the usage view; PWR taps also adjust brightness while any menu page is open. |
+| **Animations** | Live preview of all 13 existing animations, a saved pin, and a selectable favorites loop. Browsing alone does not save or change the main splash. |
+| **Night mode** | Scheduled display-off and reset-chime mute, with local start/end times and a DST-aware timezone. Disabled by default. |
 | **Reset sound** | Locally opts in to the session-reset chime; off by default. Disabled as **Not available** unless the audio driver initialized successfully. The standalone C6 ports currently have no audio implementation. |
 | **Display sleep** | Cycles 30 min → 60 min → Never → 5 min → 15 min → 30 min. |
 | **Sleep on USB** | Allows the display timer even with USB power connected. Off by default, preserving the original always-on-USB behavior. |
@@ -42,7 +44,10 @@ real PMU shutdown, including from the settings menu.
 
 Changes save immediately; there is no separate Save action. Save failure shows
 an error and keeps the old setting. Brightness keeps its existing NVS key;
-other settings use one versioned `clawdmeter/ui_cfg` value. Opening the menu
+other settings use one versioned 64-bit `clawdmeter/ui_cfg2` value. Existing
+`ui_cfg` preferences are read as a fallback without writing on boot, preserving
+the previous timeout/USB/sound settings. The old key stays intact for downgrade
+(later V2 changes are not mirrored back into V1). Opening the menu
 does not write settings, access login credentials, or trigger extra API polls.
 This menu adds no WiFi reset, logout, hooks or desktop-app controls.
 
@@ -50,10 +55,50 @@ The menu has native interaction tests and headless LVGL previews for both
 480×480 and 368×448. These host-only checks do not replace physical validation
 of touch/KEY behavior and preference persistence on the device.
 
-On the ESP32-C6 AMOLED-2.16, opening via KEY and display hold, selecting menu
+On the ESP32-C6 AMOLED-2.16, the base menu's opening via KEY/display hold, selecting menu
 items, and automatic display sleep after 5 minutes with USB power connected
 have been confirmed on hardware. The 5-minute timeout and Sleep on USB setting
 also survive a PWR shutdown and restart.
+
+### Animation selection
+
+Use **Prev/Next** to browse the live preview. **Pin this** saves the shown
+animation and switches playback to **Pinned**. **Playback** cycles between:
+
+- **Automatic:** original usage-rate groups, rotating every 20 seconds.
+- **Pinned:** the saved animation, unaffected by time or usage-rate changes.
+- **Favorites:** only selected favorites, cycling every 20 seconds.
+
+**Favorite Yes/No** edits the shown animation's membership. Initially the first
+animation is marked as a favorite. Favorites playback requires at least one;
+the last active favorite cannot be removed. On the main splash, PWR steps
+through the catalog in Automatic, steps only favorites in Favorites, and saves
+a new pin in Pinned. Preview and splash have independent frame state; the
+preview draws into existing LVGL strips without a new framebuffer on C6.
+
+### Scheduled night mode
+
+In **Night mode**, tap **Enabled**, **Start**, **End** or **Timezone** to adjust.
+Times advance in 30-minute steps; equal start/end times are skipped. Defaults
+are **off**, **23:00–07:00**, **Berlin**. Other timezone options are UTC, London
+and New York; DST uses POSIX rules, and changing the timezone does not change
+the UTC epoch used for OAuth expiry calculations.
+
+During quiet hours the display fades to black even on USB or with ordinary
+display sleep set to Never. The reset chime is muted. A manual touch/button
+wake still works (first press is consumed) and allows **two minutes** of use;
+further interaction renews that interval, USB power alone cannot. At the end
+of quiet hours the display wakes automatically and resumes the normal idle
+timer. **Local time** shows the clock or **Syncing**; an unsynchronized boot
+clock never activates night mode. Ordinary idle sleep remains independent.
+
+This is **display sleep, not PMU shutdown**: WiFi and normal usage polling
+continue. A device turned off with PWR cannot turn itself on in the morning.
+Animation selection and scheduled night mode have host tests/previews.
+Animation preview/pinning and the displayed local Berlin time have also been
+confirmed on the C6 2.16. Scheduled display-off/morning wake, the night-time
+manual-wake interval, and new animation/night preference persistence still
+require on-device validation.
 
 ## Hardware
 

@@ -2,6 +2,8 @@
 #include "idle.h"
 #include "idle_cfg.h"
 #include "settings.h"
+#include "night_clock.h"
+#include "night_policy.h"
 #include "hal/display_hal.h"
 #include "hal/power_hal.h"
 
@@ -19,6 +21,8 @@ static uint32_t fade_last_step_ms = 0;
 static uint8_t  fade_from = DISPLAY_DEFAULT_BRIGHTNESS;
 static uint8_t  fade_to   = 0;
 static uint8_t  awake_brightness = DISPLAY_DEFAULT_BRIGHTNESS;  // user-set "full" level (brightness.cpp)
+static night_policy::ManualWake night_wake;
+static bool was_night = false;
 
 static void apply_brightness(uint8_t b) {
     display_hal_set_brightness(b);
@@ -33,6 +37,8 @@ static void begin_fade(uint8_t to, uint32_t now) {
 
 void idle_init(void) {
     state = STATE_AWAKE;
+    night_wake.reset();
+    was_night = false;
     last_activity_ms = millis();
     apply_brightness(awake_brightness);
 }
@@ -46,6 +52,7 @@ void idle_set_awake_brightness(uint8_t level) {
 
 void idle_note_activity(void) {
     last_activity_ms = millis();
+    night_wake.activity(last_activity_ms, night_clock_now().active);
     if (state == STATE_FADING_IN) return;
     if (state == STATE_AWAKE) return;
     // Asleep/fading-out shouldn't reach here in normal flow (callers gate via
@@ -55,6 +62,7 @@ void idle_note_activity(void) {
 }
 
 bool idle_consume_wake_press(void) {
+    night_wake.activity(millis(), night_clock_now().active);
     if (state == STATE_ASLEEP || state == STATE_FADING_OUT) {
         uint32_t now = millis();
         last_activity_ms = now;
@@ -83,7 +91,16 @@ void idle_tick(void) {
     // when power comes back. Treats USB-in as continuous activity.
     const bool usb_present = power_hal_is_vbus_in();
     const auto& settings = settings_get();
-    if (!settings.sleep_on_usb && usb_present) {
+    const bool night = night_clock_now().active;
+    const bool morning = was_night && !night;
+    was_night = night;
+    if (!night) night_wake.reset();
+    const bool night_forces_off = night && !night_wake.allowed(now);
+    if (night_forces_off && (state == STATE_AWAKE || state == STATE_FADING_IN)) {
+        begin_fade(0, now);
+        state = STATE_FADING_OUT;
+    }
+    if (!night_forces_off && (morning || (!settings.sleep_on_usb && usb_present))) {
         last_activity_ms = now;
         if (state == STATE_ASLEEP || state == STATE_FADING_OUT) {
             begin_fade(awake_brightness, now);

@@ -5,6 +5,9 @@
 #include "../src/settings_ui.h"
 #include "../src/settings.h"
 #include "../src/brightness.h"
+#include "../src/splash.h"
+#include "../src/idle.h"
+#include "../src/night_clock.h"
 #include "../src/hal/board_caps.h"
 #include "settings_stubs/Preferences.h"
 #include <lvgl.h>
@@ -16,6 +19,10 @@
 
 uint32_t fake_ms = 0;
 static bool audio = false;
+static time_t epoch = 1796684340;
+time_t night_clock_epoch() { return epoch; }
+static int rate_group = 0;
+int usage_rate_group() { return rate_group; }
 static BoardCaps caps = {"Synthetic preview", 480, 480, 2, false, true, true};
 static std::vector<uint32_t> framebuffer;
 const BoardCaps& board_caps() { return caps; }
@@ -64,9 +71,9 @@ static void shot(const char* directory, const char* name) {
     fclose(file);
 }
 
-static void row_bounds() {
+static void row_bounds(std::initializer_list<const char*> names) {
     lv_refr_now(nullptr);
-    for (const char* name : {"Brightness", "Reset sound", "Display sleep", "Sleep on USB", "Button guide"}) {
+    for (const char* name : names) {
         auto* title = find_label(lv_layer_top(), name);
         assert(title);
         auto* row = lv_obj_get_parent(title);
@@ -98,24 +105,28 @@ int main(int argc, char** argv) {
     lv_display_set_flush_cb(display, flush);
     lv_obj_set_style_bg_color(lv_screen_active(), lv_color_black(), 0);
     settings_init();
+    idle_init();
     brightness_init();
+    splash_init(lv_screen_active());
+    splash_show();
     const auto before = lv_obj_get_child_count(lv_layer_top());
     const auto writes_before = fake_preferences::writes;
     settings_ui_toggle();
     assert(settings_ui_is_open());
     assert(fake_preferences::writes == writes_before);  // opening is read-only
-    row_bounds();
+    row_bounds({"Display", "Animations", "Night mode", "Reset sound", "Button guide"});
     shot(argv[3], "settings");
 
     tap("Reset sound");  // unavailable audio cannot save or enable sound
     assert(!settings_get().sound && fake_preferences::writes == writes_before);
+    tap("Display");
     tap("Brightness");
     assert(brightness_step() == 4);
     tap("Display sleep");
     assert(settings_get().timeout_index == 4);
     tap("Sleep on USB");
     assert(settings_get().sleep_on_usb);
-    row_bounds();
+    row_bounds({"Brightness", "Display sleep", "Sleep on USB"});
     shot(argv[3], "changed");
 
     fake_preferences::fail_write = true;
@@ -124,11 +135,69 @@ int main(int argc, char** argv) {
     assert(find_label(lv_layer_top(), "Could not save. Please try again."));
     shot(argv[3], "save-failure");
     fake_preferences::fail_write = false;
+    tap("Back");
     tap("Button guide");
     assert(find_label(lv_layer_top(), "Clears saved WiFi! Not needed for sleep."));
     shot(argv[3], "buttons");
     tap("Back");
-    row_bounds();
+    tap("Animations");
+    row_bounds({"Playback", "Pin this", "Favorite"});
+    const auto before_browsing = fake_preferences::writes;
+    const auto main_animation = splash_current_animation();
+    tap("Next");
+    assert(fake_preferences::writes == before_browsing && splash_current_animation() == main_animation);
+    fake_ms += 1000;
+    settings_ui_tick();
+    shot(argv[3], "animations");
+    tap("Pin this");
+    assert(settings_get().animation == 1 && settings_get().animation_mode == AnimationMode::Pinned);
+    assert(splash_current_animation() == 1);
+    fake_ms += 21000;
+    splash_tick();
+    assert(splash_current_animation() == 1);  // timer cannot replace a pin
+    rate_group = 3;
+    splash_pick_for_current_rate();
+    assert(splash_current_animation() == 1);  // nor can a usage-rate change
+    rate_group = 0;
+    settings_init();
+    assert(settings_get().animation == 1 && settings_get().animation_mode == AnimationMode::Pinned);
+    tap("Favorite");
+    assert(settings_get().favorites == 3);
+    tap("Playback");
+    assert(settings_get().animation_mode == AnimationMode::Favorites);
+    for (int i = 0; i < 20; ++i) { splash_next(); assert(splash_current_animation() <= 1); }
+    tap("Favorite");  // remove animation 1, leaving the first favorite
+    assert(settings_get().favorites == 1);
+    tap("Prev");
+    const auto before_last_favorite = fake_preferences::writes;
+    tap("Favorite");
+    assert(settings_get().favorites == 1 && fake_preferences::writes == before_last_favorite);
+    assert(find_label(lv_layer_top(), "Keep at least one favorite."));
+    shot(argv[3], "favorites");
+    tap("Back");
+
+    tap("Night mode");
+    row_bounds({"Enabled", "Start", "End", "Timezone", "Local time"});
+    shot(argv[3], "night-defaults");
+    tap("Enabled");
+    tap("Start");
+    tap("End");
+    tap("Timezone");
+    assert(settings_get().night_enabled && settings_get().night_start == 1410 &&
+           settings_get().night_end == 450 && settings_get().timezone == 1);
+    settings_init();
+    assert(settings_get().night_enabled && settings_get().night_start == 1410);
+    shot(argv[3], "night-enabled");
+    epoch = 1796687400;  // 23:50 UTC, inside the selected quiet window
+    fake_ms += 1000; settings_ui_tick();
+    assert(night_clock_now().active);
+    shot(argv[3], "night-active");
+    epoch = 0;
+    fake_ms += 1000; settings_ui_tick();
+    assert(find_label(lv_layer_top(), "Syncing") && !night_clock_now().active);
+    shot(argv[3], "night-unsynced");
+    tap("Enabled");
+    tap("Back");
     tap("Done");
     assert(!settings_ui_is_open());
     assert(lv_obj_get_child_count(lv_layer_top()) == before);
@@ -139,7 +208,30 @@ int main(int argc, char** argv) {
     assert(settings_get().sound);
     shot(argv[3], "audio-supported");
     settings_ui_close();
-    for (int i = 0; i < 50; ++i) { settings_ui_toggle(); settings_ui_close(); }
+    for (int i = 0; i < 50; ++i) {
+        settings_ui_toggle();
+        tap("Animations");
+        tap("Next");
+        fake_ms += 200; settings_ui_tick();
+        settings_ui_close();  // also deletes independent preview state
+        settings_ui_tick();
+    }
     assert(lv_obj_get_child_count(lv_layer_top()) == before);
-    puts("PASS: real LVGL menu actions/bounds, disabled audio, save failure, guide, repeated open/close");
+    assert(settings_set_animation_mode(AnimationMode::Automatic, 0));
+    splash_preferences_changed();
+    const auto automatic_first = splash_current_animation();
+    fake_ms += 21000; splash_tick();
+    assert(splash_current_animation() != automatic_first);
+    rate_group = 3;
+    splash_pick_for_current_rate();
+    assert(strstr(splash_animation_name(splash_current_animation()), "dj"));
+    rate_group = 0;
+    assert(settings_pin_animation(12));
+    splash_preferences_changed();
+    splash_next();
+    assert(splash_current_animation() == 0 && settings_get().animation == 0);
+    fake_preferences::fail_write = true;
+    splash_next();
+    assert(splash_current_animation() == 0 && settings_get().animation == 0);
+    puts("PASS: real LVGL pages, live preview/read-only browsing, pins/favorites, night/unsynced clock, failures, cleanup");
 }

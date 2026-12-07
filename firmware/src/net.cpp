@@ -9,6 +9,7 @@
 #include "splash.h"
 #include "hal/sound_hal.h"
 #include "settings.h"
+#include "night_clock.h"
 #include "claude_oauth.h"
 #include <WiFi.h>
 #include <WebServer.h>
@@ -33,7 +34,7 @@ void apply_usage(const UsageData& d) {
     // 5-hour session limit refilled → chime so the user knows they can
     // use Claude again. Locally opt-in via settings, only with a ready audio
     // driver; on-device polls have no daemon-provided chime configuration.
-    if (session_reset && settings_get().sound && sound_hal_available()) {
+    if (session_reset && settings_get().sound && sound_hal_available() && !night_clock_now().active) {
         Serial.println("session reset detected — chime");
         sound_hal_play_reset();
     }
@@ -89,7 +90,7 @@ void net_init() {
     // SNTP sync so claude_oauth's expiry math (time(nullptr)) has a real
     // wall clock. Async — claude_oauth guards against an unsynced clock by
     // refreshing proactively until time(nullptr) reports a plausible epoch.
-    configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+    configTzTime(night_timezone_rule(settings_get().timezone), "pool.ntp.org", "time.nist.gov");
 
     if (MDNS.begin("clawdmeter")) {
         MDNS.addService("http", "tcp", 80);

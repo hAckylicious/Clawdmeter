@@ -53,7 +53,7 @@ def main():
     cc, cxx = shlex.split(args.cc), shlex.split(args.cxx)
     flags = ["-O1", "-DLV_CONF_SKIP", "-DLV_COLOR_DEPTH=16", "-DLV_USE_LOG=0", "-I" + str(lvgl)]
     sources = list((lvgl / "src").rglob("*.c"))
-    sources += [ROOT / f"firmware/src/font_{name}.c" for name in ("tiempos_34", "styrene_20", "styrene_16", "styrene_14")]
+    sources += [ROOT / f"firmware/src/font_{name}.c" for name in ("tiempos_34", "styrene_28", "styrene_20", "styrene_16", "styrene_14")]
     # Include header content in the cache key so config/LVGL changes rebuild.
     headers = sorted(lvgl.rglob("*.h"))
     header_hash = hashlib.sha256(b"".join(p.read_bytes() for p in headers)).digest()
@@ -68,7 +68,7 @@ def main():
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         objects = list(pool.map(compile_c, sources))
     program = build / "settings-preview"
-    cpp = ["firmware/tests/settings_ui_preview.cpp", "firmware/src/settings_ui.cpp", "firmware/src/settings.cpp", "firmware/src/brightness.cpp", "firmware/src/idle.cpp"]
+    cpp = ["firmware/tests/settings_ui_preview.cpp", "firmware/src/settings_ui.cpp", "firmware/src/settings.cpp", "firmware/src/brightness.cpp", "firmware/src/idle.cpp", "firmware/src/night_clock.cpp", "firmware/src/splash.cpp"]
     command = cxx + flags + ["-UNDEBUG", "-std=c++17", "-Ifirmware/tests/settings_stubs"]
     command += cpp + [str(p) for p in objects] + ["-lm", "-o", str(program)]
     subprocess.run(command, cwd=ROOT, check=True)

@@ -9,6 +9,7 @@ inline bool can_read = true;
 inline bool can_write = true;
 inline bool fail_write = false;
 inline uint32_t ui_cfg = 0;
+inline uint64_t ui_cfg2 = 0;
 inline uint8_t brt_idx = 0xFF;
 inline int writes = 0;
 }
@@ -29,6 +30,17 @@ public:
     uint8_t getUChar(const char* key, uint8_t) {
         assert(open_ && strcmp(key, "brt_idx") == 0);
         return fake_preferences::brt_idx;
+    }
+    uint64_t getULong64(const char* key, uint64_t) {
+        assert(open_ && strcmp(key, "ui_cfg2") == 0);
+        return fake_preferences::ui_cfg2;
+    }
+    size_t putULong64(const char* key, uint64_t value) {
+        assert(open_ && !read_only_ && strcmp(key, "ui_cfg2") == 0);
+        ++fake_preferences::writes;
+        if (fake_preferences::fail_write) return 0;
+        fake_preferences::ui_cfg2 = value;
+        return sizeof(value);
     }
     size_t putUInt(const char* key, uint32_t value) {
         assert(open_ && !read_only_ && strcmp(key, "ui_cfg") == 0);

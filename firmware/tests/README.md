@@ -36,6 +36,7 @@ These tests never access hardware or erase credentials.
 c++ -std=c++17 -UNDEBUG -Wall -Wextra -Werror -fsanitize=undefined \
   -Ifirmware/tests/settings_stubs firmware/tests/settings.cpp \
   firmware/src/settings.cpp firmware/src/brightness.cpp firmware/src/idle.cpp \
+  firmware/src/night_clock.cpp \
   -o /tmp/opencode/clawdmeter-settings-tests
 /tmp/opencode/clawdmeter-settings-tests
 ```
@@ -46,7 +47,16 @@ data, read/write failures, unchanged state on failed saves, existing brightness
 levels, reboot reload, original USB-always-on defaults, timed USB display sleep,
 Never, consumed wake presses, KEY bounce/chords and timer wraparound. The fake
 Preferences API asserts that only the non-secret `clawdmeter` namespace and the
-two UI keys are touched. No device or stored credentials are used.
+UI keys are touched. No device or stored credentials are used.
+
+The expanded suite also verifies read-only V1→V2 migration (including the
+existing 5-minute/USB policy), 64-bit preference validation and save failures,
+all nonempty favorite masks and starting animations, guarded last-favorite
+removal, pins and night settings after reload, every minute of overnight and
+daytime schedules, unsynchronized clocks, equal-time rejection, two-minute
+manual-wake wraparound, USB/Never-vs-night precedence, morning wake, four local
+timezones, and both Berlin DST transitions. The real clock provider is replaced
+with a synthetic epoch; no NTP or other network request is made.
 
 ## Headless LVGL menu preview
 
@@ -61,6 +71,9 @@ Use `--cc 'python -m ziglang cc' --cxx 'python -m ziglang c++'` if needed.
 The helper compiles the real settings UI with host LVGL, fake Preferences and
 synthetic HALs. It creates PNG/PPM captures for both display sizes and checks
 row bounds, taps, supported/unavailable sound, failed saves, guide navigation,
-read-only opening and repeated open/close cleanup. No SDL/window server,
+read-only opening/browsing, actual splash pin/favorite/automatic playback,
+independent live previews, night/unsynced-clock pages, and repeated preview
+open/close cleanup. The real splash renderer is linked with synthetic heap,
+clock and usage-rate providers. No SDL/window server,
 firmware main loop, account API or serial connection is involved. A preview
 does not validate physical touch mapping, KEY wiring or actual NVS writes.
