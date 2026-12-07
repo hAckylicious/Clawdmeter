@@ -3,10 +3,9 @@
 
 // Physical button abstraction. Boards report up to two screen-independent
 // buttons:
-//   PRIMARY   — left button on this project's boards (BOOT / GPIO 0).
-//               Drives the Claude Code voice-mode PTT (HID Space).
+//   PRIMARY   — BOOT (GPIO 0 on S3, GPIO 9 on C6). Wake / WiFi-reset hold.
 //   SECONDARY — right button on boards that have one (e.g. GPIO 18 on
-//               AMOLED-2.16). Drives mode-toggle (HID Shift+Tab). Boards
+//               AMOLED-2.16). Opens/closes the local settings menu. Boards
 //               without it report held=false forever and shared code
 //               handles that gracefully via BoardCaps.button_count.
 //

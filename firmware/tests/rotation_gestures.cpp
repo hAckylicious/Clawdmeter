@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#error "Native tests require active assertions; compile with -UNDEBUG."
+#endif
 #include "../src/button_gestures.h"
 #include "../src/square_rotation.h"
 #include <assert.h>

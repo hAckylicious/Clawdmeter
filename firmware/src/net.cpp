@@ -8,6 +8,7 @@
 #include "usage_rate.h"
 #include "splash.h"
 #include "hal/sound_hal.h"
+#include "settings.h"
 #include "claude_oauth.h"
 #include <WiFi.h>
 #include <WebServer.h>
@@ -30,9 +31,9 @@ void apply_usage(const UsageData& d) {
     bool session_reset = usage_rate_sample(d.session_pct);
     int g_after = usage_rate_group();
     // 5-hour session limit refilled → chime so the user knows they can
-    // use Claude again (no-op on boards without a buzzer). Gated on the
-    // daemon's opt-in `chime` config; the `buzz` serial cmd ignores it.
-    if (session_reset && d.chime) {
+    // use Claude again. Locally opt-in via settings, only with a ready audio
+    // driver; on-device polls have no daemon-provided chime configuration.
+    if (session_reset && settings_get().sound && sound_hal_available()) {
         Serial.println("session reset detected — chime");
         sound_hal_play_reset();
     }

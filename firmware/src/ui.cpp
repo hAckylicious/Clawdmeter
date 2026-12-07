@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "splash.h"
+#include "settings_ui.h"
 #include <lvgl.h>
 #include <time.h>
 #include "logo.h"
@@ -383,7 +384,8 @@ static void init_usage_screen(lv_obj_t* scr) {
     lv_obj_set_style_border_width(usage_container, 0, 0);
     lv_obj_set_style_pad_all(usage_container, 0, 0);
     lv_obj_clear_flag(usage_container, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(usage_container, global_click_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(usage_container, global_click_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(usage_container, global_click_cb, LV_EVENT_LONG_PRESSED, NULL);
 
     lbl_title = lv_label_create(usage_container);
     lv_label_set_text(lbl_title, "Usage");
@@ -460,7 +462,8 @@ void ui_init(void) {
     splash_init(scr);
 
     if (splash_get_root()) {
-        lv_obj_add_event_cb(splash_get_root(), global_click_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_event_cb(splash_get_root(), global_click_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_add_event_cb(splash_get_root(), global_click_cb, LV_EVENT_LONG_PRESSED, NULL);
     }
 
     logo_img = lv_image_create(scr);
@@ -647,7 +650,11 @@ static void apply_battery_visibility(void) {
 
 static void global_click_cb(lv_event_t* e) {
     (void)e;
-    if (shutdown_overlay) return;
+    if (shutdown_overlay || settings_ui_is_open()) return;
+    if (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED) {
+        settings_ui_toggle();
+        return;
+    }
     if (current_screen == SCREEN_SPLASH) ui_show_screen(prev_non_splash_screen);
     else                                  ui_show_screen(SCREEN_SPLASH);
 }

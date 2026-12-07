@@ -63,6 +63,16 @@ PMU or an IO expander, not a GPIO.
 Boards with no PMU and no PWR button can return zero/false from all five
 — set `BOARD_HAS_BATTERY=0` and the UI hides the battery indicator.
 
+## `sound_hal.h`
+
+`sound_hal_available()` is an optional capability query with weak default
+`false`. Audio-capable ports should return actual initialization success,
+not just the presence of pins. The local settings menu disables its sound
+control otherwise. S3 ES8311 ports opt in after `chime_init()` succeeds;
+standalone C6 audio remains unsupported. This query must not touch hardware
+or play a sound. A ready driver plus local `settings_get().sound` opt-in gates
+the session-reset chime; it no longer depends on a daemon payload flag.
+
 ## `imu_hal.h`
 
 | Function                     | Responsibility |

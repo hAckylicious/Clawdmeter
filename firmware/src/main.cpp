@@ -15,6 +15,9 @@
 #include "idle_cfg.h"
 #include "brightness.h"
 #include "button_gestures.h"
+#include "menu_button.h"
+#include "settings.h"
+#include "settings_ui.h"
 
 #include "hal/board_caps.h"
 #include "hal/display_hal.h"
@@ -199,6 +202,7 @@ void setup() {
 
     display_hal_init();
     display_hal_begin();
+    settings_init();    // local UI prefs only; never touches WiFi/account data
     idle_init();        // takes over panel brightness and starts the idle timer
     brightness_init();  // load the user's saved brightness level and apply via idle
 
@@ -227,6 +231,7 @@ void setup() {
     lv_indev_t* indev = lv_indev_create();
     lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(indev, my_touch_cb);
+    lv_indev_set_long_press_time(indev, 800);  // Deliberate hold opens settings.
 
     // ui_init() must run before net_init(): net_init() paints the WiFi
     // setup/connecting hint onto the panel (via ui_update_net_status +
@@ -286,7 +291,7 @@ void loop() {
     // ---- Physical buttons ----
     //   PRIMARY   → wake; hold alone ~3s + release → wipe WiFi credentials
     //   PRIMARY + PWR short → rotate CCW (supported boards), suppress reset
-    //   SECONDARY → (unused; was HID mode-toggle, dropped with BLE)
+    //   SECONDARY → settings menu (KEY, where present)
     //   PWR       → on splash: cycle animations; on usage: cycle brightness
     //   PWR alone held 3s → "Shutdown..." + PMU power-off on supported boards
     // First press from sleep is consumed as a wake-only event by
@@ -294,15 +299,23 @@ void loop() {
     // no separate idle_note_activity() call is needed here.
     {
         static ButtonGestures gestures;
+        static MenuButton menu_button;
+        const bool boot_held = input_hal_is_held(INPUT_BTN_PRIMARY);
+        const bool power_held = power_hal_pwr_is_held();
         bool power_short = power_hal_pwr_pressed();
-        auto actions = gestures.update(millis(), input_hal_is_held(INPUT_BTN_PRIMARY),
-                                       power_hal_pwr_is_held(), power_hal_pwr_down(),
+        auto actions = gestures.update(millis(), boot_held,
+                                       power_held, power_hal_pwr_down(),
                                        power_short, power_hal_can_shutdown());
         if (actions.shutdown) {
             shutdown_device();
             return;  // A failed request must not also trigger a short press/poll.
         }
         if (actions.wake) idle_consume_wake_press();
+        if (menu_button.update(millis(), board_caps().button_count > 1 &&
+                               input_hal_is_held(INPUT_BTN_SECONDARY),
+                               boot_held || power_held || power_short)) {
+            if (!idle_consume_wake_press()) settings_ui_toggle();
+        }
         if (actions.rotate) {
             idle_consume_wake_press();
             display_hal_rotate_ccw();
@@ -319,8 +332,9 @@ void loop() {
             if (!idle_consume_wake_press()) {
                 // On splash: cycle animations. On the usage view: cycle
                 // screen brightness (single non-splash view, no more screens).
-                if (ui_get_current_screen() == SCREEN_SPLASH) splash_next();
-                else                                          brightness_cycle();
+                if (settings_ui_is_open()) settings_ui_refresh(brightness_cycle());
+                else if (ui_get_current_screen() == SCREEN_SPLASH) splash_next();
+                else brightness_cycle();
             }
         }
     }

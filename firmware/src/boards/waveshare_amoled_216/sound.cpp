@@ -14,14 +14,18 @@ static void amp_enable(bool on) {
     digitalWrite(SND_PA_PIN, on ? HIGH : LOW);
 }
 
+static bool audio_ready = false;
+
 void sound_hal_init(void) {
     pinMode(SND_PA_PIN, OUTPUT);
     const ChimeConfig cfg = {
         SND_I2S_MCLK, SND_I2S_BCLK, SND_I2S_WS, SND_I2S_DOUT, SND_I2S_DIN,
         SND_SAMPLE_RATE, SND_ES8311_ADDR, 65, amp_enable
     };
-    chime_init(cfg);
+    audio_ready = chime_init(cfg);
 }
+
+bool sound_hal_available(void) { return audio_ready; }
 
 void sound_hal_play_reset(void) { chime_play(); }
 void sound_hal_tick(void)       { chime_tick(); }

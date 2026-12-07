@@ -12,7 +12,7 @@ The Clawd animations come from [claudepix](https://claudepix.vercel.app), [@amaa
 
 ## Screens
 
-The device boots into the splash. Tap the screen anywhere to switch to the Usage view; tap again to flip back to the splash.
+The device boots into the splash. Tap the screen anywhere to switch to the Usage view; tap again to flip back to the splash. Hold the display for about 0.8 seconds, or press **KEY** (the third button, where fitted), to open the local settings menu.
 
 |              Splash               |              Usage              |
 | :-------------------------------: | :-----------------------------: |
@@ -20,6 +20,40 @@ The device boots into the splash. Tap the screen anywhere to switch to the Usage
 |   Splash; touch-toggle anytime    | Session and weekly utilization  |
 
 While the splash is up, the middle (PWR) button cycles animations. **Hold the BOOT button for 3 seconds, then release, to wipe the saved WiFi credentials** — the device reboots into the WiFi setup captive portal so you can re-provision it (e.g. after moving it to a new network). The firmware also auto-rotates animations every 20 s within the current usage-rate group, so a long stretch on the splash isn't just one Clawd on loop.
+
+## Device settings
+
+Open with **KEY** or a deliberate **display hold (~0.8s)**. A short tap still
+switches Claude/usage; releasing a long hold does not switch views underneath
+the menu. **Done** or KEY closes it and returns to the previous view.
+
+| Setting | Behavior |
+| --- | --- |
+| **Brightness** | Cycles the same four saved levels as PWR on the usage view. PWR taps also adjust brightness while the menu is open. |
+| **Reset sound** | Locally opts in to the session-reset chime; off by default. Disabled as **Not available** unless the audio driver initialized successfully. The standalone C6 ports currently have no audio implementation. |
+| **Display sleep** | Cycles 30 min → 60 min → Never → 5 min → 15 min → 30 min. |
+| **Sleep on USB** | Allows the display timer even with USB power connected. Off by default, preserving the original always-on-USB behavior. |
+| **Button guide** | Shows the controls and an explicit warning about the destructive BOOT WiFi-reset hold. It does not execute any reset. |
+
+**Display sleep is not shutdown:** the display fades to black, while WiFi and
+normal usage polling continue. The first touch or button press wakes it without
+performing the normal short-press action. Use the C6 2.16's PWR-only 3s hold for
+real PMU shutdown, including from the settings menu.
+
+Changes save immediately; there is no separate Save action. Save failure shows
+an error and keeps the old setting. Brightness keeps its existing NVS key;
+other settings use one versioned `clawdmeter/ui_cfg` value. Opening the menu
+does not write settings, access login credentials, or trigger extra API polls.
+This menu adds no WiFi reset, logout, hooks or desktop-app controls.
+
+The menu has native interaction tests and headless LVGL previews for both
+480×480 and 368×448. These host-only checks do not replace physical validation
+of touch/KEY behavior and preference persistence on the device.
+
+On the ESP32-C6 AMOLED-2.16, opening via KEY and display hold, selecting menu
+items, and automatic display sleep after 5 minutes with USB power connected
+have been confirmed on hardware. The 5-minute timeout and Sleep on USB setting
+also survive a PWR shutdown and restart.
 
 ## Hardware
 
@@ -135,7 +169,10 @@ rotation tests are documented in [`firmware/tests/README.md`](firmware/tests/REA
 | **BOOT**         | GPIO 0 on S3 / GPIO 9 on C6 | Hold ~3s + release: wipe saved WiFi credentials and re-open the `Clawdmeter-Setup` portal |
 | **Middle** (PWR) | AXP2101 PKEY (or an IO-expander pin, board-dependent) | Short: on splash, cycle animations; on usage, cycle brightness. C6 2.16 only: hold alone ~3s for PMU shutdown |
 
-The 2.16 board also has a right-side button (GPIO 18) that is currently unused — it drove a BLE HID shortcut in an earlier, Bluetooth-based version of this firmware, since removed.
+The 2.16 boards also have a third **KEY** button (GPIO 18 on S3 / GPIO 10 on
+C6). It now opens/closes settings. The first press from display sleep only
+wakes the device; another press opens the menu. KEY is debounced and does not
+open the menu while BOOT or PWR participates in its press.
 
 ## Recompiling fonts
 
