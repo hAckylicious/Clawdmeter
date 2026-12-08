@@ -68,7 +68,7 @@ def main():
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         objects = list(pool.map(compile_c, sources))
     program = build / "settings-preview"
-    cpp = ["firmware/tests/settings_ui_preview.cpp", "firmware/src/settings_ui.cpp", "firmware/src/settings.cpp", "firmware/src/brightness.cpp", "firmware/src/idle.cpp", "firmware/src/night_clock.cpp", "firmware/src/splash.cpp"]
+    cpp = ["firmware/tests/settings_ui_preview.cpp", "firmware/src/settings_ui.cpp", "firmware/src/settings.cpp", "firmware/src/brightness.cpp", "firmware/src/idle.cpp", "firmware/src/night_clock.cpp", "firmware/src/splash.cpp", "firmware/src/notifications.cpp"]
     command = cxx + flags + ["-UNDEBUG", "-std=c++17", "-Ifirmware/tests/settings_stubs"]
     command += cpp + [str(p) for p in objects] + ["-lm", "-o", str(program)]
     subprocess.run(command, cwd=ROOT, check=True)
@@ -76,8 +76,14 @@ def main():
         output = build / f"{width}x{height}"
         output.mkdir(exist_ok=True)
         subprocess.run([str(program), str(width), str(height), str(output)], check=True)
+        legacy = build / f"{width}x{height}-legacy-buffers"
+        legacy.mkdir(exist_ok=True)
+        subprocess.run([str(program), str(width), str(height), str(legacy), "legacy-buffers"], check=True)
         for ppm in output.glob("*.ppm"):
+            if ppm.read_bytes() != (legacy / ppm.name).read_bytes():
+                raise RuntimeError(f"Single-strip rendering differs from legacy buffers: {ppm.name}")
             png_from_ppm(ppm)
+        print(f"PASS: {width}x{height} single-strip captures pixel-identical to legacy double-buffer captures")
     print(f"Screenshots: {build}/{{480x480,368x448}}/*.png")
 
 

@@ -17,10 +17,10 @@ struct HttpsResult { int status = -1; String body; std::vector<String> header_va
 // the named response headers are collected and returned via
 // HttpsResult::header_values (same order).
 //
-// v1 skips certificate verification (client.setInsecure()) — acceptable for
-// now since traffic is the user's own outbound request to Anthropic's API
-// from their own device. Hardening follow-up: bundle the Anthropic root CA
-// and verify against it.
+// SECURITY DEBT: the legacy implementation currently skips certificate
+// verification. It is not suitable for a new real-account QA run until CA
+// validation is added. Native poll/notification tests replace this function
+// entirely; they do not make HTTPS requests or use stored credentials.
 HttpsResult https_post_json(const char* url,
                             const std::vector<std::pair<String,String>>& headers,
                             const String& json_body,

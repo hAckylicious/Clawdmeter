@@ -11,8 +11,8 @@ HttpsResult https_post_json(const char* url,
     Serial.printf("HTTPS: heap=%u, largest=%u\n", ESP.getFreeHeap(),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     WiFiClientSecure client;
-    client.setInsecure();               // v1: skip cert verify (LAN egress; user's own account).
-                                        // Hardening follow-up: bundle the Anthropic root CA.
+    client.setInsecure();               // LEGACY SECURITY DEBT: no certificate verification.
+                                        // Must be hardened before new real-account/device QA.
     HTTPClient http;
     if (!http.begin(client, url)) { r.status = -1; return r; }
     for (auto& h : headers) http.addHeader(h.first, h.second);

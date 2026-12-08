@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "usage_limits.h"
 
 struct UsageData {
     float session_pct;       // utilization 0-100 (5h window Pro/Max; spending % Enterprise)
@@ -16,4 +17,5 @@ struct UsageData {
     int  clock_fmt;          // 12 or 24 (hour format from daemon); defaults to 24
     bool ok;                 // data parse succeeded
     bool valid;              // false until first successful parse
+    UsageLimits limits;     // strict on-device-only alert metadata
 };

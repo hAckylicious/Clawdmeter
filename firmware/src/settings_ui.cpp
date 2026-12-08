@@ -4,6 +4,7 @@
 #include "splash.h"
 #include "idle.h"
 #include "night_clock.h"
+#include "notifications.h"
 #include <Arduino.h>
 #include "theme.h"
 #include "hal/board_caps.h"
@@ -20,8 +21,8 @@ LV_FONT_DECLARE(font_styrene_14);
 namespace {
 enum Row { BRIGHTNESS, SOUND, TIMEOUT, USB_SLEEP, GUIDE, DISPLAY_PAGE, ANIMATIONS,
            NIGHT, MODE, PIN, FAVORITE, NIGHT_ON, START, END, ZONE, LOCAL,
-           PREV, NEXT, ROW_COUNT };
-enum class Page { Home, Display, Guide, Animations, Night };
+           PREV, NEXT, SOUND_ON, TEST_FULL, TEST_FREE, TEST_LOGIN, ROW_COUNT };
+enum class Page { Home, Display, Guide, Animations, Night, Sounds };
 lv_obj_t* root = nullptr;
 lv_obj_t* values[ROW_COUNT] = {};
 lv_obj_t* footer = nullptr;
@@ -31,6 +32,7 @@ lv_obj_t* animation_name = nullptr;
 lv_obj_t* animation_counter = nullptr;
 bool last_save_ok = true;
 const char* message = nullptr;
+bool message_error = true;
 
 void build(Page next);
 
@@ -55,13 +57,31 @@ void back_cb(lv_event_t*) {
 void row_cb(lv_event_t* event) {
     const auto row = static_cast<Row>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
     message = nullptr;
+    message_error = true;
     bool ok = true;
     switch (row) {
     case BRIGHTNESS: ok = brightness_cycle(); break;
     case SOUND:
-        if (!sound_hal_available()) return;
+        if (!sound_hal_available()) {
+            message = "Audio is not available.";
+            settings_ui_refresh();
+            return;
+        }
+        build(Page::Sounds); return;
+    case SOUND_ON:
         ok = settings_toggle_sound();
+        if (ok && !settings_get().sound) sound_hal_stop();
         break;
+    case TEST_FULL:
+    case TEST_FREE:
+    case TEST_LOGIN: {
+        const Notice notice = row == TEST_FULL ? Notice::NearFull : row == TEST_FREE ? Notice::Available : Notice::Login;
+        const auto result = notifications_test(notice);
+        message = notifications_test_message(result);
+        message_error = result != SoundTestResult::Queued;
+        settings_ui_refresh();
+        return;
+    }
     case TIMEOUT: ok = settings_cycle_timeout(); break;
     case USB_SLEEP: ok = settings_toggle_usb_sleep(); break;
     case GUIDE: build(Page::Guide); return;
@@ -161,7 +181,8 @@ void build(Page next) {
     lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
 
     const char* title_text = page == Page::Guide ? "Buttons" : page == Page::Display ? "Display"
-        : page == Page::Animations ? "Animations" : page == Page::Night ? "Night mode" : "Settings";
+        : page == Page::Animations ? "Animations" : page == Page::Night ? "Night mode"
+        : page == Page::Sounds ? "Sounds" : "Settings";
     lv_obj_t* title = label(root, title_text, &font_tiempos_34, THEME_TEXT);
     lv_obj_set_pos(title, 24, 28);
 
@@ -179,12 +200,16 @@ void build(Page next) {
 
     if (page == Page::Home) {
         const Row ids[] = {DISPLAY_PAGE, ANIMATIONS, NIGHT, SOUND, GUIDE};
-        const char* names[] = {"Display", "Animations", "Night mode", "Reset sound", "Button guide"};
+        const char* names[] = {"Display", "Animations", "Night mode", "Sounds", "Button guide"};
         for (int i = 0; i < 5; ++i) add_row(ids[i], names[i], top + i * (row_h + gap), row_h);
     } else if (page == Page::Display) {
         add_row(BRIGHTNESS, "Brightness", top, row_h);
         add_row(TIMEOUT, "Display sleep", top + row_h + gap, row_h);
         add_row(USB_SLEEP, "Sleep on USB", top + 2 * (row_h + gap), row_h);
+    } else if (page == Page::Sounds) {
+        const Row ids[] = {SOUND_ON, TEST_FULL, TEST_FREE, TEST_LOGIN};
+        const char* names[] = {"Enabled", "Test near full", "Test available", "Test login"};
+        for (int i = 0; i < 4; ++i) add_row(ids[i], names[i], top + i * (row_h + gap), row_h);
     } else if (page == Page::Night) {
         const Row ids[] = {NIGHT_ON, START, END, ZONE, LOCAL};
         const char* names[] = {"Enabled", "Start", "End", "Timezone", "Local time"};
@@ -283,6 +308,12 @@ void settings_ui_refresh(bool save_ok) {
         lv_label_set_text(values[PIN], s.animation_mode == AnimationMode::Pinned && s.animation == browsing ? "Pinned" : ">");
         lv_label_set_text(values[FAVORITE], s.favorites & (1U << browsing) ? "Yes" : "No");
         hint = "Browse first, then pin or favorite.";
+    } else if (page == Page::Sounds) {
+        lv_label_set_text(values[SOUND_ON], s.sound ? "On" : "Off");
+        lv_label_set_text(values[TEST_FULL], ">");
+        lv_label_set_text(values[TEST_FREE], ">");
+        lv_label_set_text(values[TEST_LOGIN], ">");
+        hint = "Tests respect mute and night mode.";
     } else if (page == Page::Night) {
         lv_label_set_text(values[NIGHT_ON], s.night_enabled ? "On" : "Off");
         snprintf(buf, sizeof(buf), "%02u:%02u", s.night_start / 60, s.night_start % 60);
@@ -297,7 +328,7 @@ void settings_ui_refresh(bool save_ok) {
             : clock.active ? "Quiet now; manual wake lasts 2 min." : "Display + sound only; WiFi stays on.";
     }
     lv_label_set_text(footer, !save_ok ? "Could not save. Please try again." : message ? message : hint);
-    lv_obj_set_style_text_color(footer, !save_ok || message ? THEME_RED : THEME_DIM, 0);
+    lv_obj_set_style_text_color(footer, !save_ok || (message && message_error) ? THEME_RED : THEME_DIM, 0);
 }
 
 void settings_ui_tick(void) {

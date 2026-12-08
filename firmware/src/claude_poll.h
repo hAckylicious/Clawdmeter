@@ -13,7 +13,8 @@
 //    (claude_oauth_ensure_fresh() fails),
 //  - the HTTPS request itself failed (DNS/TLS/connect — status <= 0), or
 //  - the response is a 401 that survives one refresh-and-retry attempt.
-// Any other status > 0 (including non-2xx) still carries the ratelimit
-// headers and is treated as a successful poll, matching poll_api's
-// behavior of reading headers even off a non-200 response.
+// Only 2xx/429 with valid utilization headers are accepted. Missing/bad
+// reset epochs disable alert metadata, not the utilization display. Enterprise
+// usage still displays but does not drive Pro/Max window notifications.
 bool claude_poll(UsageData& out);
+uint32_t claude_poll_retry_ms();  // transport 10s; HTTP errors/bad headers 60s

@@ -11,6 +11,7 @@
 // (see claude_oauth.cpp) and refreshes proactively until then.
 #pragma once
 #include <Arduino.h>
+#include "login_state.h"
 
 // --- Exact OAuth constants (see docs/porting or task briefs for provenance) ---
 static const char* CLAUDE_OAUTH_CLIENT_ID     = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";

@@ -31,8 +31,8 @@ the menu. **Done** or KEY closes it and returns to the previous view.
 | --- | --- |
 | **Display** | Contains Brightness, Display sleep and Sleep on USB. Brightness cycles the same four saved levels as PWR on the usage view; PWR taps also adjust brightness while any menu page is open. |
 | **Animations** | Live preview of all 13 existing animations, a saved pin, and a selectable favorites loop. Browsing alone does not save or change the main splash. |
-| **Night mode** | Scheduled display-off and reset-chime mute, with local start/end times and a DST-aware timezone. Disabled by default. |
-| **Reset sound** | Locally opts in to the session-reset chime; off by default. Disabled as **Not available** unless the audio driver initialized successfully. The standalone C6 ports currently have no audio implementation. |
+| **Night mode** | Scheduled display-off and notification mute, with local start/end times and a DST-aware timezone. Disabled by default. |
+| **Sounds** | Opt-in near-full, available and login notifications, three synthetic test buttons, and a short instrumental boot jingle. Off by default; unavailable if audio initialization failed. C6 2.16 and S3 are supported in code; C6 1.8 remains unsupported. |
 | **Display sleep** | Cycles 30 min → 60 min → Never → 5 min → 15 min → 30 min. |
 | **Sleep on USB** | Allows the display timer even with USB power connected. Off by default, preserving the original always-on-USB behavior. |
 | **Button guide** | Shows the controls and an explicit warning about the destructive BOOT WiFi-reset hold. It does not execute any reset. |
@@ -85,7 +85,7 @@ and New York; DST uses POSIX rules, and changing the timezone does not change
 the UTC epoch used for OAuth expiry calculations.
 
 During quiet hours the display fades to black even on USB or with ordinary
-display sleep set to Never. The reset chime is muted. A manual touch/button
+display sleep set to Never. Notification sounds and test tones are muted. A manual touch/button
 wake still works (first press is consumed) and allows **two minutes** of use;
 further interaction renews that interval, USB power alone cannot. At the end
 of quiet hours the display wakes automatically and resumes the normal idle
@@ -99,6 +99,27 @@ Animation preview/pinning and the displayed local Berlin time have also been
 confirmed on the C6 2.16. Scheduled display-off/morning wake, the night-time
 manual-wake interval, and new animation/night preference persistence still
 require on-device validation.
+
+### Standalone sound alerts
+
+**Sounds → Enabled** opts in to three short patterns: near-full budget (90%),
+budget available again after an observed exhausted window resets, and a
+confirmed login-refresh rejection. They are transition-based, not periodic
+beeps. Initial usage observations, transient network errors and old muted events
+do not trigger alerts.
+The three **Test** buttons use synthetic tone requests only: they do not poll
+an account, fill a budget, revoke a login or change saved credentials.
+
+With sounds enabled, a roughly six-second instrumental boot jingle plays once
+after normal setup/WiFi initialization and the splash are ready. It respects
+night mode (including unknown time when night mode is enabled), and is never
+replayed after reconnect, login/logout or a later sound/clock change.
+
+C6 2.16 audio is now implemented using its ES8311 output; C6 1.8 remains
+unsupported. All three manual tone patterns and the boot jingle have been
+confirmed audible on a C6 2.16. Automatic alert delivery, extended operation
+and concurrent audio/HTTPS stress behavior remain unverified. See
+[notification rules, tests and remaining security boundary](docs/standalone-notifications.md).
 
 ## Hardware
 
@@ -155,6 +176,10 @@ Once the board is on your WiFi, open **`http://clawdmeter.local`** in a browser 
 From here on the board is fully self-sufficient: it refreshes its own token and polls the Anthropic API every 60 seconds, with no host, daemon, or app required. `http://clawdmeter.local` remains available afterwards to check status or log out.
 
 ## Known limitations / risks
+
+- **Unresolved legacy security issue:** the HTTPS helper still skips server
+  certificate verification. It must be hardened before new real-account/device
+  QA. The sound-development tests use synthetic providers, not real accounts.
 
 - The login flow rides on Anthropic's **undocumented** consumer OAuth endpoints (the same ones `claude.ai`'s own web login uses). They aren't a published/stable API and could change or be restricted without notice, which would break login until the firmware is updated.
 - The board stores its **own** Claude refresh token in flash (NVS). It is a completely separate, independent login from any `claude` CLI/Claude Code session on your computer — logging the board in or out never touches your machine's credentials, and vice versa.

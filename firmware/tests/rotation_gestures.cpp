@@ -246,6 +246,7 @@ static void rotation() {
         }
         // Test narrow, full-width and edge flushes, sliced into two-row tiles.
         for (auto src : {square_rotation::Area{0, 0, 480, 20}, {2, 4, 6, 8},
+                         {0, 0, 480, 10}, {0, 470, 480, 10},
                          {476, 460, 4, 20}, {0, 478, 480, 2}}) {
             uint16_t input[480 * 20], output[480 * 2];
             for (int i = 0; i < src.w * src.h; i++) input[i] = i;

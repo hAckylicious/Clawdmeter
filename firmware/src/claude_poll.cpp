@@ -2,6 +2,7 @@
 #include "claude_poll.h"
 #include "claude_oauth.h"
 #include "https.h"
+#include "poll_validation.h"
 #include <math.h>
 #include <string.h>
 #include <time.h>
@@ -37,14 +38,9 @@ enum {
     IDX_OVERAGE_RESET,
     IDX_STATUS,
 };
+static uint32_t retry_ms = 10000;
 
 // --- header -> field helpers (mirrors poll_api's pct()/reset_minutes()) ---
-
-// Utilization header (e.g. "0.42") -> whole percent 0-100, rounded.
-static int pct(const String& util) {
-    if (!util.length()) return 0;
-    return (int)lroundf(strtof(util.c_str(), nullptr) * 100.0f);
-}
 
 // Reset header (unix epoch seconds, e.g. "1731500000") -> minutes from now,
 // clamped to >= 0. Malformed/empty/non-positive -> 0.
@@ -75,29 +71,43 @@ static bool do_poll(UsageData& out, bool allow_retry) {
     };
 
     HttpsResult r = https_post_json(API_URL, headers, API_BODY, CAPTURE_HEADERS);
+    if (r.status > 0) retry_ms = 60000;  // no fast retry for 429/5xx/bad headers
 
     if (r.status == 401) {
         if (!allow_retry) return false;
         if (!claude_oauth_refresh()) return false;
         return do_poll(out, /*allow_retry=*/false);
     }
-    if (r.status <= 0) return false;
+    if (!poll_validation::usable_status(r.status) || r.header_values.size() != CAPTURE_HEADERS.size()) return false;
 
-    // Ratelimit headers are present on any status > 0 (even non-2xx), same
-    // as poll_api reading them off a 200 — map them regardless of status.
+    // Bad/error responses must not turn missing headers into fake 0% usage.
+    // 429 may carry real usage; only 2xx confirms that a request was allowed.
     const String& util5h = r.header_values[IDX_5H_UTIL];
+    out.limits = {};
 
     if (util5h.length()) {
         // Pro/Max: rolling 5h + 7d windows.
-        out.session_pct = (float)pct(util5h);
+        float session = 0, weekly = 0;
+        if (!poll_validation::fraction(util5h.c_str(), session) ||
+            !poll_validation::fraction(r.header_values[IDX_7D_UTIL].c_str(), weekly)) return false;
+        out.session_pct = (float)lroundf(session);
         out.session_reset_mins = minutes_until(r.header_values[IDX_5H_RESET]);
-        out.weekly_pct = (float)pct(r.header_values[IDX_7D_UTIL]);
+        out.weekly_pct = (float)lroundf(weekly);
         out.weekly_reset_mins = minutes_until(r.header_values[IDX_7D_RESET]);
         set_status(out.status, sizeof(out.status), r.header_values[IDX_5H_STATUS]);
         out.enterprise = false;
+        int64_t session_reset = 0, weekly_reset = 0;
+        out.limits.valid = poll_validation::reset_epoch(r.header_values[IDX_5H_RESET].c_str(), session_reset) &&
+                           poll_validation::reset_epoch(r.header_values[IDX_7D_RESET].c_str(), weekly_reset);
+        out.limits.observed_at = (int64_t)time(nullptr);
+        out.limits.request_allowed = r.status >= 200 && r.status < 300;
+        out.limits.session = {session, session_reset};
+        out.limits.weekly = {weekly, weekly_reset};
     } else {
         // Enterprise/overage: single spending-limit window.
-        out.session_pct = (float)pct(r.header_values[IDX_OVERAGE_UTIL]);
+        float overage = 0;
+        if (!poll_validation::fraction(r.header_values[IDX_OVERAGE_UTIL].c_str(), overage)) return false;
+        out.session_pct = (float)lroundf(overage);
         out.session_reset_mins = minutes_until(r.header_values[IDX_OVERAGE_RESET]);
         out.weekly_pct = 0.0f;
         out.weekly_reset_mins = 0;
@@ -123,5 +133,8 @@ static bool do_poll(UsageData& out, bool allow_retry) {
 }
 
 bool claude_poll(UsageData& out) {
+    retry_ms = 10000;
     return do_poll(out, /*allow_retry=*/true);
 }
+
+uint32_t claude_poll_retry_ms() { return retry_ms; }

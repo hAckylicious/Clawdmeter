@@ -18,6 +18,8 @@
 #include "menu_button.h"
 #include "settings.h"
 #include "settings_ui.h"
+#include "notifications.h"
+#include "draw_buffers.h"
 
 #include "hal/board_caps.h"
 #include "hal/display_hal.h"
@@ -28,14 +30,14 @@
 #include "hal/sound_hal.h"
 
 // ---- LVGL draw buffers (partial render mode) ----
-// PSRAM-equipped boards (S3) can comfortably hold larger strips. PSRAM-free
-// boards (e.g. ESP32-C6) allocate from internal SRAM, so we shrink the strip
-// — 480×20 RGB565 = 19 KB × 2 buffers = 38 KB, fits beside everything else.
+// PSRAM ports retain two 40-line strips. Internal-RAM ports use one 10-line
+// strip (9,600 bytes at 480 px, down from 38,400). my_flush_cb is synchronous,
+// so there is no asynchronous display transfer to overlap with a second buffer.
 #ifdef BOARD_HAS_PSRAM
-#define BUF_LINES 40
+static constexpr bool LV_HAS_PSRAM = true;
 #define LV_BUF_CAPS (MALLOC_CAP_SPIRAM)
 #else
-#define BUF_LINES 20
+static constexpr bool LV_HAS_PSRAM = false;
 #define LV_BUF_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 #endif
 static uint16_t* buf1 = nullptr;
@@ -172,7 +174,9 @@ static void check_serial_cmd() {
         if (c == '\n' || c == '\r') {
             cmd_buf[cmd_pos] = '\0';
             if (strcmp(cmd_buf, "screenshot") == 0) send_screenshot();
-            else if (strcmp(cmd_buf, "buzz") == 0)  sound_hal_play_reset();
+            else if (strcmp(cmd_buf, "buzz") == 0) {
+                Serial.println(notifications_test_message(notifications_test(Notice::Available)));
+            }
             else if (strcmp(cmd_buf, "netdiag") == 0) check_network_connection();
             else if (strcmp(cmd_buf, "rotate") == 0) display_hal_rotate_ccw();
             cmd_pos = 0;
@@ -203,6 +207,7 @@ void setup() {
     display_hal_init();
     display_hal_begin();
     settings_init();    // local UI prefs only; never touches WiFi/account data
+    notifications_init();
     idle_init();        // takes over panel brightness and starts the idle timer
     brightness_init();  // load the user's saved brightness level and apply via idle
 
@@ -218,13 +223,19 @@ void setup() {
     lv_init();
     lv_tick_set_cb(my_tick);
 
-    buf1 = (uint16_t*)heap_caps_malloc(W * BUF_LINES * 2, LV_BUF_CAPS);
-    buf2 = (uint16_t*)heap_caps_malloc(W * BUF_LINES * 2, LV_BUF_CAPS);
+    const auto buffers = draw_buffers::plan(W, LV_HAS_PSRAM);
+    buf1 = (uint16_t*)heap_caps_malloc(buffers.bytes_per_buffer, LV_BUF_CAPS);
+    if (buffers.double_buffer)
+        buf2 = (uint16_t*)heap_caps_malloc(buffers.bytes_per_buffer, LV_BUF_CAPS);
+    if (!buf1 || (buffers.double_buffer && !buf2)) {
+        Serial.println("LVGL: draw buffer allocation failed; startup stopped");
+        for (;;) delay(1000);  // Never hand LVGL a null buffer or reboot-loop.
+    }
 
     lv_display_t* disp = lv_display_create(W, H);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(disp, my_flush_cb);
-    lv_display_set_buffers(disp, buf1, buf2, W * BUF_LINES * 2,
+    lv_display_set_buffers(disp, buf1, buf2, buffers.bytes_per_buffer,
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_add_event_cb(disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 
@@ -258,6 +269,7 @@ void setup() {
 static NetState last_net = (NetState)-1;
 
 static void shutdown_device(void) {
+    sound_hal_stop();
     Serial.println("PWR held 3s: requesting PMU shutdown");
     idle_consume_wake_press();
     display_hal_set_brightness(brightness_get());
@@ -281,6 +293,10 @@ void loop() {
     net_tick();
     power_hal_tick();
     imu_hal_tick();
+    notifications_tick();
+    // Setup/WiFi and the splash are ready. Consume once even when muted, so
+    // reconnect, login, enabling sound or later clock sync cannot replay it.
+    notifications_boot_once();
     sound_hal_tick();
     splash_tick();
     settings_ui_tick();
@@ -350,8 +366,8 @@ void loop() {
     // logged in): once every 60s while online + logged in, plus immediately
     // on first entering that state. claude_poll() blocks ~1-3s on HTTPS —
     // an acceptable once-a-minute stall for a single-purpose display.
-    // A failed poll retries after 10s instead of a full minute, so a
-    // transient error right after boot doesn't leave the screen empty.
+    // Transport failures retry after 10s. HTTP failures/bad headers retain
+    // the 60s interval, avoiding fast retries against a rate-limited server.
     {
         static uint32_t last_poll = 0;
         static uint32_t poll_interval = 60000;
@@ -362,9 +378,11 @@ void loop() {
                 polled_since_ok = true;
                 UsageData u{};
                 bool ok = claude_poll(u);
-                if (ok) apply_usage(u);
-                else    Serial.println("usage poll failed, retrying in 10s");
-                poll_interval = ok ? 60000 : 10000;
+                if (ok) {
+                    apply_usage(u);
+                    notifications_on_usage(u.limits);  // local poll only, never HTTP /usage
+                } else Serial.println("usage poll failed; retaining previous usage");
+                poll_interval = ok ? 60000 : claude_poll_retry_ms();
             }
         } else {
             polled_since_ok = false;
@@ -385,7 +403,7 @@ void loop() {
 
     // Usage updates now arrive over the HTTP /usage POST handler in net.cpp,
     // which parses the JSON and calls ui_update() directly (also drives the
-    // session-reset chime + splash rate-matching that used to live here).
+    // splash rate-matching). Only the validated local poll drives sounds.
 
     delay(5);
 }

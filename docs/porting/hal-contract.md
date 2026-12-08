@@ -68,10 +68,18 @@ Boards with no PMU and no PWR button can return zero/false from all five
 `sound_hal_available()` is an optional capability query with weak default
 `false`. Audio-capable ports should return actual initialization success,
 not just the presence of pins. The local settings menu disables its sound
-control otherwise. S3 ES8311 ports opt in after `chime_init()` succeeds;
-standalone C6 audio remains unsupported. This query must not touch hardware
-or play a sound. A ready driver plus local `settings_get().sound` opt-in gates
-the session-reset chime; it no longer depends on a daemon payload flag.
+control otherwise. S3 ES8311 and C6 2.16 ports opt in after `chime_init()`
+succeeds; C6 1.8 remains unsupported. This query must not touch hardware or
+play a sound. `sound_hal_play_notice(Notice)` optionally queues one bounded
+request (weak default false), and `sound_hal_stop()` cancels/mutes it (weak
+default no-op). Codec/amp I2C is main-loop-only, never a playback task operation.
+`sound_hal_request_notice(Notice)` uses the same queue and reports admission as
+Queued/Unavailable/Busy/LowMemory/Invalid. Its weak fallback wraps the existing
+boolean API; shared ES8311 ports override it to preserve the exact rejection
+reason. Call either request API once, not both for the same event.
+The notifications module applies local opt-in, night/unsynced-night muting and
+transition policies; legacy daemon payload flags and HTTP usage input do not
+trigger audio. See [standalone notifications](../standalone-notifications.md).
 
 ## `imu_hal.h`
 

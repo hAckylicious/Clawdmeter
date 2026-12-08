@@ -25,7 +25,10 @@ void sound_hal_init(void) {
     audio_ready = chime_init(cfg);
 }
 
-bool sound_hal_available(void) { return audio_ready; }
+bool sound_hal_available(void) { return audio_ready && chime_available(); }
+bool sound_hal_play_notice(Notice kind) { return chime_play_notice(kind); }
+SoundRequestResult sound_hal_request_notice(Notice kind) { return chime_request_notice(kind); }
+void sound_hal_stop(void) { chime_stop(); }
 
 void sound_hal_play_reset(void) { chime_play(); }
 void sound_hal_tick(void)       { chime_tick(); }

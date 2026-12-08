@@ -30,6 +30,11 @@ stays off or that PWR wakes it again; those require an approved device test.
 
 These tests never access hardware or erase credentials.
 
+The rotation suite includes full-width 10-line strips at the top/bottom display
+edges, matching the internal-RAM draw-buffer plan. `tests/draw_buffers.cpp`
+checks even strip height, exact C6 allocation savings and unchanged PSRAM plans;
+it also runs through `tools/test_notifications.py` at -O0/-O2 with UBSan.
+
 ## Device settings, persistence and idle behavior
 
 ```sh
@@ -74,6 +79,51 @@ row bounds, taps, supported/unavailable sound, failed saves, guide navigation,
 read-only opening/browsing, actual splash pin/favorite/automatic playback,
 independent live previews, night/unsynced-clock pages, and repeated preview
 open/close cleanup. The real splash renderer is linked with synthetic heap,
-clock and usage-rate providers. No SDL/window server,
+clock and usage-rate providers. RGB565 rendering uses the actual single 10-line
+buffer plan and even-area rounding with guard canaries. The helper also runs
+the legacy double 20-line RGB565 buffers and compares every capture byte-for-byte
+at both display sizes; images must be identical. No SDL/window server,
 firmware main loop, account API or serial connection is involved. A preview
 does not validate physical touch mapping, KEY wiring or actual NVS writes.
+
+## Standalone notifications, poll parsing and audio backend
+
+```sh
+python3 tools/test_notifications.py \
+  --build-dir /tmp/opencode/clawdmeter-notification-tests
+```
+
+Use `--cxx 'python -m ziglang c++'` if needed. Requires existing C6 ArduinoJson
+headers from a firmware build. Runs -O0 and -O2 with active assertions, strict
+warnings and UBSan. No network, actual credentials, NVS, USB device, speaker or
+real FreeRTOS scheduler is used.
+
+- Actual alert policy/frontend: 90% confirmation/dedup, silent startup, stale
+  gaps/clock rollback, exact exhausted-window refill, 429 vs successful polls,
+  another full window, invalid metadata, login delay/wraparound, mute/no backlog.
+- Structured OAuth error parser: exact string/type/code forms only, bounded
+  size, malformed and misleading errors, transient HTTP failures.
+- Actual poll implementation: synthetic HTTPS/OAuth providers, rounded display
+  vs raw alert percentages, missing/invalid headers, errors retaining old data,
+  429, Enterprise, bounded 401 retry, no request when freshness fails.
+- Actual audio engine with I2S/codec/heap/task fakes: TX-only/no microphone,
+  main-loop-only codec/amp I2C, chunk bounds, silent driver init, cancellation,
+  request expiry, init/heap/task/write failures and codec fault without I2C spam.
+- Integer PCM: bounded peak, silent attack/release endpoints, silence notes,
+  low DC offset and sub-second patterns at both supported sample rates.
+
+The optional boot jingle is the duration exception: a compact six-second score
+streamed through the same worker. Fresh-process scenarios check opt-in, night
+mode, unknown clock, unsupported/busy/memory failures and the once-per-process
+guard (including account-history resets). Complete worker tests also run the
+boot score repeatedly, check immediate cancellation/expiry and verify the PCM;
+its generator is checked at both sample rates. This adds no hardware/account
+access to the test runner. Host tests cannot establish real startup timing or
+acoustic recognition; see the hardware results in `docs/standalone-notifications.md`.
+
+The LVGL preview also checks the Sounds page, three synthetic test buttons,
+disabled audio and active-night muting. Manual tone and boot-jingle audibility
+have been confirmed on one C6 2.16; calibrated noise/volume, sustained audio+TLS
+heap and automatic alert delivery remain unverified. **The legacy HTTPS certificate
+verification issue must be fixed before new real-account/device QA.** Do not
+force a real limit or revoke an actual login to exercise these tests.

@@ -2,6 +2,7 @@
 #include "claude_oauth.h"
 #include "https.h"
 #include "pkce.h"
+#include "oauth_error.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <time.h>
@@ -11,6 +12,7 @@ static const char* NVS_NS = "claude";
 // PKCE verifier for the in-flight authorize/exchange round trip. Also
 // reused verbatim as `state` (see claude_oauth_authorize_url()).
 static String s_verifier;
+static bool s_login_rejected = false;
 
 // --- time helpers -----------------------------------------------------
 
@@ -71,6 +73,7 @@ static bool store_tokens(JsonDocument& d) {
     long exp_in = d["expires_in"] | 3600;
     p.putUInt("expires", (uint32_t)(time_now_s() + (uint32_t)exp_in));
     p.end();
+    s_login_rejected = false;
     return true;
 }
 
@@ -121,7 +124,7 @@ bool claude_oauth_exchange(const String& pasted_code) {
     HttpsResult r = https_post_json(CLAUDE_OAUTH_TOKEN_URL,
         {{"Content-Type", "application/json"}, {"User-Agent", "anthropic"}}, body);
     if (r.status != 200) {
-        Serial.printf("oauth exchange HTTP %d: %s\n", r.status, r.body.c_str());
+        Serial.printf("oauth exchange HTTP %d\n", r.status);  // never log OAuth bodies
         return false;
     }
 
@@ -147,12 +150,13 @@ bool claude_oauth_refresh() {
     HttpsResult r = https_post_json(CLAUDE_OAUTH_TOKEN_URL,
         {{"Content-Type", "application/json"}, {"User-Agent", "anthropic"}}, body);
     if (r.status != 200) {
-        Serial.printf("oauth refresh HTTP %d: %s\n", r.status, r.body.c_str());
+        Serial.printf("oauth refresh HTTP %d\n", r.status);
         // Refresh token rejected for good (revoked, or already rotated away)
         // -> drop the login so the UI asks to log in again instead of sitting
         // on an empty usage screen forever. Transient failures keep it.
-        if ((r.status == 400 || r.status == 401) && r.body.indexOf("invalid_grant") >= 0) {
+        if (oauth_refresh_requires_login(r.status, r.body.c_str(), r.body.length())) {
             claude_oauth_logout();
+            s_login_rejected = true;
         }
         return false;
     }
@@ -189,6 +193,8 @@ bool claude_oauth_have_login() {
     return have;
 }
 
+bool claude_oauth_login_rejected() { return s_login_rejected; }
+
 String claude_oauth_access_token() {
     Preferences p;
     p.begin(NVS_NS, true);
@@ -198,6 +204,7 @@ String claude_oauth_access_token() {
 }
 
 void claude_oauth_logout() {
+    s_login_rejected = false;
     Preferences p;
     p.begin(NVS_NS, false);
     p.clear();

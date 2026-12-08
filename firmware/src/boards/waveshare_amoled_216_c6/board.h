@@ -51,6 +51,15 @@
 #define BTN_BACK_GPIO        9
 #define BTN_FWD_GPIO         10
 
+// ---- Audio: verified ES8311 output pins; no MCU-controlled amplifier enable ----
+#define SND_I2S_MCLK         19
+#define SND_I2S_BCLK         20
+#define SND_I2S_WS           22
+#define SND_I2S_DOUT         23
+#define SND_I2S_DIN          -1     // output only; microphone RX is not initialized
+#define SND_SAMPLE_RATE      11025
+#define SND_ES8311_ADDR      0x18
+
 // ---- Capability flags ----
 #define BOARD_HAS_SECONDARY_BUTTON 1
 #define BOARD_HAS_ROTATION         0    // no IMU rotation; manual rotation uses two-row tiles

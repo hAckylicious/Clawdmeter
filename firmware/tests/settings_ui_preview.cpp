@@ -8,6 +8,8 @@
 #include "../src/splash.h"
 #include "../src/idle.h"
 #include "../src/night_clock.h"
+#include "../src/notifications.h"
+#include "../src/draw_buffers.h"
 #include "../src/hal/board_caps.h"
 #include "settings_stubs/Preferences.h"
 #include <lvgl.h>
@@ -25,19 +27,42 @@ static int rate_group = 0;
 int usage_rate_group() { return rate_group; }
 static BoardCaps caps = {"Synthetic preview", 480, 480, 2, false, true, true};
 static std::vector<uint32_t> framebuffer;
+static size_t draw_buffer_bytes = 0;
 const BoardCaps& board_caps() { return caps; }
 bool sound_hal_available() { return audio; }
+bool claude_oauth_login_rejected() { return false; }
+static int test_sounds = 0;
+static Notice last_sound = Notice::None;
+bool sound_hal_play_notice(Notice kind) { ++test_sounds; last_sound = kind; return true; }
+SoundRequestResult sound_hal_request_notice(Notice kind) {
+    return sound_hal_play_notice(kind) ? SoundRequestResult::Queued : SoundRequestResult::Busy;
+}
+void sound_hal_stop() {}
 bool power_hal_can_shutdown() { return true; }
 bool power_hal_is_vbus_in() { return true; }
 void display_hal_set_brightness(uint8_t) {}
 
 static void flush(lv_display_t* display, const lv_area_t* area, uint8_t* data) {
     const int width = area->x2 - area->x1 + 1;
+    assert(area->x1 >= 0 && area->x2 < caps.width && area->y1 >= 0 && area->y2 < caps.height);
+    const auto stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
+    assert(stride * (area->y2 - area->y1 + 1) <= draw_buffer_bytes);
     for (int y = area->y1; y <= area->y2; ++y) {
-        memcpy(framebuffer.data() + y * caps.width + area->x1,
-               data + (y - area->y1) * width * 4, width * 4);
+        const auto* row = reinterpret_cast<const uint16_t*>(data + (y - area->y1) * stride);
+        for (int x = 0; x < width; ++x) {
+            const uint16_t pixel = row[x];
+            const unsigned r = (pixel >> 11) & 31, g = (pixel >> 5) & 63, b = pixel & 31;
+            framebuffer[y * caps.width + area->x1 + x] =
+                (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+        }
     }
     lv_display_flush_ready(display);
+}
+
+static void round_area(lv_event_t* event) {
+    auto* area = static_cast<lv_area_t*>(lv_event_get_param(event));
+    area->x1 &= ~1; area->y1 &= ~1;
+    area->x2 |= 1; area->y2 |= 1;
 }
 
 static lv_obj_t* find_label(lv_obj_t* parent, const char* text) {
@@ -91,18 +116,28 @@ static void row_bounds(std::initializer_list<const char*> names) {
 }
 
 int main(int argc, char** argv) {
-    assert(argc == 4);
+    assert(argc == 4 || (argc == 5 && strcmp(argv[4], "legacy-buffers") == 0));
     caps.width = atoi(argv[1]);
     caps.height = atoi(argv[2]);
     lv_init();
     lv_tick_set_cb([] { return fake_ms; });
     auto* display = lv_display_create(caps.width, caps.height);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_XRGB8888);
-    std::vector<uint32_t> draw_buffer(caps.width * 20);
+    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    const bool legacy = argc == 5;
+    const auto buffers = legacy ? draw_buffers::Plan{20, true, size_t(caps.width) * 20 * 2}
+                                : draw_buffers::plan(caps.width, false);
+    draw_buffer_bytes = buffers.bytes_per_buffer;
+    assert(buffers.double_buffer == legacy);
+    const size_t pixels = caps.width * buffers.lines;
+    static constexpr uint16_t canary = 0xcafe;
+    std::vector<uint16_t> draw_buffer(pixels + 32, canary);
+    std::vector<uint16_t> second_buffer(legacy ? pixels + 32 : 0, canary);
     framebuffer.resize(caps.width * caps.height);
-    lv_display_set_buffers(display, draw_buffer.data(), nullptr,
-                           draw_buffer.size() * sizeof(uint32_t), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_buffers(display, draw_buffer.data() + 16,
+                           legacy ? second_buffer.data() + 16 : nullptr,
+                           buffers.bytes_per_buffer, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
+    lv_display_add_event_cb(display, round_area, LV_EVENT_INVALIDATE_AREA, nullptr);
     lv_obj_set_style_bg_color(lv_screen_active(), lv_color_black(), 0);
     settings_init();
     idle_init();
@@ -114,10 +149,10 @@ int main(int argc, char** argv) {
     settings_ui_toggle();
     assert(settings_ui_is_open());
     assert(fake_preferences::writes == writes_before);  // opening is read-only
-    row_bounds({"Display", "Animations", "Night mode", "Reset sound", "Button guide"});
+    row_bounds({"Display", "Animations", "Night mode", "Sounds", "Button guide"});
     shot(argv[3], "settings");
 
-    tap("Reset sound");  // unavailable audio cannot save or enable sound
+    tap("Sounds");  // unavailable audio cannot save or enable sound
     assert(!settings_get().sound && fake_preferences::writes == writes_before);
     tap("Display");
     tap("Brightness");
@@ -204,9 +239,26 @@ int main(int argc, char** argv) {
 
     audio = true;
     settings_ui_toggle();
-    tap("Reset sound");
+    shot(argv[3], "audio-home");
+    tap("Sounds");
+    row_bounds({"Enabled", "Test near full", "Test available", "Test login"});
+    tap("Test near full");
+    assert(test_sounds == 0 && find_label(lv_layer_top(), "Turn sounds on first."));
+    tap("Enabled");
     assert(settings_get().sound);
+    tap("Test near full");
+    assert(test_sounds == 1 && last_sound == Notice::NearFull);
+    tap("Test available");
+    assert(test_sounds == 2 && last_sound == Notice::Available);
+    tap("Test login");
+    assert(test_sounds == 3 && last_sound == Notice::Login);
     shot(argv[3], "audio-supported");
+    assert(settings_toggle_night());
+    epoch = 1796687400;
+    tap("Test login");
+    assert(test_sounds == 3 && find_label(lv_layer_top(), "Night mode: sounds muted."));
+    shot(argv[3], "audio-night-muted");
+    assert(settings_toggle_night());
     settings_ui_close();
     for (int i = 0; i < 50; ++i) {
         settings_ui_toggle();
@@ -233,5 +285,10 @@ int main(int argc, char** argv) {
     fake_preferences::fail_write = true;
     splash_next();
     assert(splash_current_animation() == 0 && settings_get().animation == 0);
-    puts("PASS: real LVGL pages, live preview/read-only browsing, pins/favorites, night/unsynced clock, failures, cleanup");
+    for (size_t i = 0; i < 16; ++i) {
+        assert(draw_buffer[i] == canary && draw_buffer[pixels + 16 + i] == canary);
+        if (legacy) assert(second_buffer[i] == canary && second_buffer[pixels + 16 + i] == canary);
+    }
+    puts(legacy ? "PASS: legacy two 20-line RGB565 buffers, full UI regression/canaries" :
+         "PASS: real LVGL pages with single 10-line RGB565 strip/canaries, live preview/read-only browsing, pins/favorites, night/unsynced clock, failures, cleanup");
 }

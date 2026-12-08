@@ -7,9 +7,9 @@
 #include "ui.h"
 #include "usage_rate.h"
 #include "splash.h"
-#include "hal/sound_hal.h"
 #include "settings.h"
 #include "night_clock.h"
+#include "notifications.h"
 #include "claude_oauth.h"
 #include <WiFi.h>
 #include <WebServer.h>
@@ -29,15 +29,10 @@ static void pump_ui(NetState s) {
 
 void apply_usage(const UsageData& d) {
     int g_before = usage_rate_group();
-    bool session_reset = usage_rate_sample(d.session_pct);
+    usage_rate_sample(d.session_pct);
     int g_after = usage_rate_group();
-    // 5-hour session limit refilled → chime so the user knows they can
-    // use Claude again. Locally opt-in via settings, only with a ready audio
-    // driver; on-device polls have no daemon-provided chime configuration.
-    if (session_reset && settings_get().sound && sound_hal_available() && !night_clock_now().active) {
-        Serial.println("session reset detected — chime");
-        sound_hal_play_reset();
-    }
+    // Legacy HTTP /usage remains display-only; only main's validated local
+    // poll drives alerts. A loose percentage drop is not proof of a refill.
     if (g_after != g_before) {
         Serial.printf("usage rate: group %d -> %d (s=%.2f%%)\n",
             g_before, g_after, d.session_pct);
@@ -129,6 +124,7 @@ void net_init() {
         String code = server.arg("code");
         bool ok = claude_oauth_exchange(code);
         if (ok) {
+            notifications_init();
             server.send(200, "text/plain", "Logged in - return to the device");
         } else {
             server.send(400, "text/plain", "Login failed, try again");
@@ -136,6 +132,7 @@ void net_init() {
     });
     server.on("/logout", HTTP_POST, []() {
         claude_oauth_logout();
+        notifications_init();
         server.send(200, "text/plain", "Logged out");
     });
     server.begin();
