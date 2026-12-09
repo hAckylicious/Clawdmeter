@@ -18,6 +18,11 @@
 
 static WebServer server(80);
 static NetState  state = NET_PROVISIONING;
+// Leave Arduino's automatic reconnect enabled. This is only a slow fallback:
+// reconnect() can disconnect an associated station still waiting for DHCP.
+// Calling it every loop can therefore prevent the connection from completing.
+static constexpr uint32_t RECONNECT_INTERVAL_MS = 30000;
+static uint32_t last_reconnect_ms = 0;
 
 // Pumps LVGL a few times so the panel reflects the latest
 // ui_update_net_status() call during the blocking setup/connect stretch in
@@ -142,10 +147,22 @@ void net_init() {
 void net_tick() {
     if (state == NET_PROVISIONING) return;
     if (WiFi.status() != WL_CONNECTED) {
+        const uint32_t now = millis();
+        if (state != NET_CONNECTING) {
+            last_reconnect_ms = now;
+            Serial.println("WiFi: connection lost; allowing automatic reconnect");
+        }
         state = NET_CONNECTING;
-        WiFi.reconnect();
+        if (now - last_reconnect_ms >= RECONNECT_INTERVAL_MS) {
+            // Rate-limit failed calls too; do not turn an immediate failure
+            // into another tight retry loop. Unsigned subtraction wraps safely.
+            last_reconnect_ms = now;
+            const bool started = WiFi.reconnect();
+            Serial.printf("WiFi: fallback reconnect %s\n", started ? "requested" : "failed");
+        }
         return;
     }
+    if (state == NET_CONNECTING) Serial.println("WiFi: connection restored");
     state = claude_oauth_have_login() ? NET_ONLINE_OK : NET_ONLINE_NEEDS_LOGIN;
     server.handleClient();
 }

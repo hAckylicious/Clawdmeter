@@ -86,6 +86,30 @@ at both display sizes; images must be identical. No SDL/window server,
 firmware main loop, account API or serial connection is involved. A preview
 does not validate physical touch mapping, KEY wiring or actual NVS writes.
 
+## WiFi reconnect regression
+
+`tests/net.cpp` links the actual `src/net.cpp` with synthetic WiFi, HTTP, mDNS
+and clock providers. It runs as part of `tools/test_notifications.py` below,
+at -O0/-O2 with UBSan and assertions enabled. No serial port, network socket,
+stored credential or real account is accessed.
+
+After losing an established connection, the firmware gives Arduino's existing
+automatic reconnect 30 seconds before requesting a fallback `WiFi.reconnect()`.
+Fallback calls are limited to one per 30 seconds even when they fail immediately.
+The core's automatic retries remain enabled and are not counted as fallback calls.
+This matters because the pinned Arduino core's `STAClass::reconnect()` disconnects
+an associated station before connecting again: calling it every main-loop tick
+can interrupt the period between association and obtaining an IP address.
+
+Coverage includes an hour of simulated stable service, thousands of ticks while
+waiting for DHCP, exact retry boundaries, immediate failures, changing offline
+statuses, long loop gaps without catch-up bursts, automatic recovery, repeated
+brief outages, HTTP/login state restoration and both timer-wrap boundaries.
+Credential writes, provisioning, logout and token exchange abort the test.
+Boot provisioning behavior, credential storage and OAuth/TLS code are unchanged.
+These tests establish the retry throttle, not the cause of the initial WiFi loss
+or successful reconnection on physical hardware; a real long-run test is still open.
+
 ## Standalone notifications, poll parsing and audio backend
 
 ```sh

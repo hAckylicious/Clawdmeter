@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native alert/poll/audio tests with synthetic providers; never uses a device/account."""
+"""Native network/alert/poll/audio tests with fakes; never uses a device/account."""
 import argparse
 import os
 from pathlib import Path
@@ -24,6 +24,8 @@ def main():
     if not json_include.is_dir():
         parser.error("Build the C6 firmware first to populate ArduinoJson headers")
     cases = [
+        ("net", ["firmware/tests/net.cpp", "firmware/src/net.cpp"],
+         ["-Ifirmware/tests/net_stubs"], [[]]),
         ("draw-buffers", ["firmware/tests/draw_buffers.cpp"], [], [[]]),
         ("notifications", ["firmware/tests/notifications.cpp", "firmware/src/notifications.cpp", "firmware/src/oauth_error.cpp"],
          ["-Ifirmware/tests/settings_stubs", "-I" + str(json_include)],
