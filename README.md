@@ -2,11 +2,15 @@
 
 A small ESP32 dashboard I made for my desk to keep an eye on Claude Code usage.
 
-It runs on a [Waveshare ESP32-S3-Touch-AMOLED-2.16](https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm?&aff_id=149786) as well as a few other alternative boards. **It's fully standalone** — it joins your WiFi, holds its own Claude login, and polls Anthropic directly; there's no host daemon and no Mac/PC required after setup. The splash screen plays pixel-art Clawd animations that get busier when your usage rate climbs.
+It runs on a [Waveshare ESP32-C6-Touch-AMOLED-2.16](https://www.waveshare.com/esp32-c6-touch-amoled-2.16.htm) as well as a few other alternative boards. **It's fully standalone** — it joins your WiFi, holds its own Claude login, and polls Anthropic directly; there's no host daemon and no Mac/PC required after setup. The splash screen plays pixel-art Clawd animations that get busier when your usage rate climbs.
+
+3D printed case can be found here: [Clawdmeter Case Desk Buddy makerworld](https://makerworld.com/en/models/3116911-clawdmeter-case-desk-buddy-for-claude-code)
 
 |              Usage meter              |              Clawd animation screen              |
 | :-----------------------------------: | :----------------------------------------------: |
-| ![Usage meter](assets/demo.jpeg) | ![Clawd animation screen](assets/demo.gif) |
+| ![Usage meter](assets/clawd_usage.png) | ![Clawd animation screen](assets/clawd_splash.png) |
+|              Settings              |              Animations            |
+| ![Usage meter](assets/clawd_settings.png) | ![Clawd animation screen](assets/clawd_animations.png) |
 
 The Clawd animations come from [claudepix](https://claudepix.vercel.app), [@amaanbuilds](https://x.com/amaanbuilds)'s library of pixel-art Clawd sprites, check it out, it's lovely.
 
